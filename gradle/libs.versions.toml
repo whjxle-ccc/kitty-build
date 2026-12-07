@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 hiddenapirefine = "4.4.0"
 coil = "3.6.3"
 compose-bom = "2026.09.00"
