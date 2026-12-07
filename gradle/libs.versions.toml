@@ -46,7 +46,7 @@ jsch = "2.28.8"
 sqliteJdbc = "3.54.1.0"
 arsclib = "1.4.0"
 bouncycastle = "1.87"
-spotless = "8.11.0"
+spotless = "8.12.0"
 
 # noinspection UnusedVersionCatalogEntry
 pythonRuntimeChaquopy = "17.0.0"
