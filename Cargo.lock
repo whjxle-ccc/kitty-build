@@ -2058,9 +2058,9 @@ dependencies = [
 
 [[package]]
 name = "rasterlottie"
-version = "0.2.4"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d927b491163e8ef9fc7859e900beba5a4e3331021e73a068982ffbe40c38b359"
+checksum = "dec0be5cbb669d6a8685a7175f7c45b0beb9d704c6ac9b0c2322ea5cc64c28da"
 dependencies = [
  "base64 0.23.1",
  "image",
