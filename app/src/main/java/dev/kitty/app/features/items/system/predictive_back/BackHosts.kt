@@ -83,6 +83,25 @@ class StandardBackHost(private val activity: Activity) : BackHost {
 }
 
 /**
+ * `RecordDetailUI`: the merged chat-record page behind a forwarded "chat history" card. It is a
+ * plain fragment-activity screen, so BACK leaves it and its own swipe engine can drive the same
+ * slide-out the chat pages get instead of the platform's window transition.
+ */
+class RecordDetailBackHost(private val activity: Activity) : BackHost {
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun isIdle() = PredictiveBackGestures.isRecordIdle(activity)
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun readyChatSwipeLayout() = PredictiveBackGestures.readyRecordSwipeLayout(activity)
+
+    /** The whole activity is the page, so a driven swipe commits. */
+    override fun isChatForeground() = true
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun describe() = PredictiveBackGestures.describeRecordState(activity)
+}
+
+/**
  * `ChattingUI`: the standalone chat activity reached from a notification, a floating window or any
  * other entry that bypasses the home screen. Once the page's own consumers are idle, BACK leaves for
  * the previous activity, so the platform previews it with its cross-activity animation.
