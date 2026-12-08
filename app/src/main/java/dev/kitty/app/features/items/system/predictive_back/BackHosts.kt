@@ -101,3 +101,15 @@ class ChattingBackHost(private val activity: Activity) : BackHost {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
 }
+
+/**
+ * Hands the whole gesture to the platform: `isIdle` is always true, so the controller never
+ * registers its own callback and the system preview runs for every swipe. Used by pages that must
+ * look the same no matter how they were opened, where a consumer probe could otherwise flip the
+ * decision from one entry point to another.
+ */
+class PreviewBackHost(private val activity: Activity) : BackHost {
+    override fun isIdle() = true
+
+    override fun describe() = "preview-only: ${activity.javaClass.name}"
+}

@@ -438,6 +438,9 @@ object PredictiveBackGestures : SwitchFeature() {
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
+
+        /** Never take BACK over: let the platform play its own preview for the whole gesture. */
+        PREVIEW,
     }
 
     private val hostKinds = HashMap<String, HostKind?>()
@@ -463,9 +466,11 @@ object PredictiveBackGestures : SwitchFeature() {
         // handleLaunchActivity, before the activity class is guaranteed to be loaded; a null Class
         // makes the chain below empty and silently skips the platform opt-in, which is why the same
         // page got predictive back from one entry point but not from another.
-        // Standard page path on purpose: a driven swipe does not work on this screen's
-        // SwipeBackLayout, and going that way lost the platform preview it used to have.
-        if (className == RECORD_DETAIL_UI) return HostKind.STANDARD
+        // Always the platform preview. This page has nothing to consume BACK but its consumer
+        // probes can still report busy depending on how it was opened, and taking over then hides
+        // the very preview it is supposed to show. A preview-only host keeps the behaviour
+        // identical from every entry point.
+        if (className == RECORD_DETAIL_UI) return HostKind.PREVIEW
         if (className == CHATTING_UI) return HostKind.CHATTING
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // Subclasses of the standalone chat page (chatting.variants.*) still need the chain walk:
@@ -1018,6 +1023,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
+                        HostKind.PREVIEW -> PreviewBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
