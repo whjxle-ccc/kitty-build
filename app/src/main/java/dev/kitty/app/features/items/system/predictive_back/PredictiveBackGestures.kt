@@ -103,6 +103,9 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
 
+    private const val GALLERY_PREVIEW_UI = "com.tencent.mm.plugin.gallery.ui.ImagePreviewUI"
+    private const val ALBUM_PREVIEW_UI = "com.tencent.mm.plugin.gallery.ui.AlbumPreviewUI"
+
     /** The merged chat-record page behind a forwarded "chat history" card. */
     private const val RECORD_DETAIL_UI = "com.tencent.mm.feature.appmsg.ui.RecordDetailUI"
 
@@ -438,6 +441,9 @@ object PredictiveBackGestures : SwitchFeature() {
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
+
+        /** Never take BACK over: let the platform play its own preview for the whole gesture. */
+        PREVIEW,
     }
 
     private val hostKinds = HashMap<String, HostKind?>()
@@ -466,6 +472,10 @@ object PredictiveBackGestures : SwitchFeature() {
         // Standard page path on purpose: a driven swipe does not work on this screen's
         // SwipeBackLayout, and going that way lost the platform preview it used to have.
         if (className == RECORD_DETAIL_UI) return HostKind.STANDARD
+        // Album previews always leave and have no drivable swipe engine, so taking BACK over only
+        // removes the preview the platform would otherwise play.
+        if (className == GALLERY_PREVIEW_UI) return HostKind.PREVIEW
+        if (className == ALBUM_PREVIEW_UI) return HostKind.PREVIEW
         if (className == CHATTING_UI) return HostKind.CHATTING
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // Subclasses of the standalone chat page (chatting.variants.*) still need the chain walk:
@@ -1018,6 +1028,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
+                        HostKind.PREVIEW -> PreviewBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
