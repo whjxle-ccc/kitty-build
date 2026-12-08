@@ -124,5 +124,6 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.chatroom.ui.ChatroomInfoUI",
         "com.tencent.mm.chatroom.ui.RoomInfoUI",
         "com.tencent.mm.chatroom.ui.SelectMemberUI",
+        "com.tencent.mm.plugin.label.ui.ContactLabelManagerUI",
         "com.tencent.mm.plugin.setting.ui.setting.ColorfulChatroomQRCodeUI",
     )
