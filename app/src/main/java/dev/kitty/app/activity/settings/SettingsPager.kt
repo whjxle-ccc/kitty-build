@@ -289,10 +289,12 @@ fun SettingsPager(onOpenLicense: () -> Unit) {
                 item {
                     PrefArrow(
                         title = stringResource(R.string.brand_github),
-                        summary = "Ujhhgtg/Kitty",
+                        summary = "whjxle-ccc/kitty-build",
                         icon = MaterialSymbols.Outlined.Code,
                         onClick = {
-                            "https://github.com/Ujhhgtg/Kitty".toUri().openInSystem(context, true)
+                            "https://github.com/whjxle-ccc/kitty-build"
+                                .toUri()
+                                .openInSystem(context, true)
                         },
                     )
                 }
