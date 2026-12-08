@@ -104,6 +104,11 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.ui.tools.MultiStageCitySelectUI",
         "com.tencent.mm.ui.tools.ShowImageUI",
         "com.tencent.mm.ui.transmit.RetransmitPreviewUI",
+        // Image viewers: their own BACK closes the viewer and returns to the page underneath, which
+        // is exactly "always leaves". Verified in use; swipe still replays the same key chain.
+        "com.tencent.mm.ui.chatting.gallery.ImageGalleryUI",
+        "com.tencent.mm.plugin.gallery.ui.ImagePreviewUI",
+        "com.tencent.mm.plugin.gallery.ui.AlbumPreviewUI",
         "com.tencent.mm.ui.websearch.WebSearchVoiceUI",
         // dispatchKeyEvent sends a BACK down straight to such an onBackPressed.
         "com.tencent.mm.plugin.sns.ui.SnsMsgUI",
