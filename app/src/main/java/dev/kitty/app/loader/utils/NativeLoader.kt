@@ -4,10 +4,13 @@ import android.annotation.SuppressLint
 import android.os.ParcelFileDescriptor
 import dalvik.system.BaseDexClassLoader
 import dev.ujhhgtg.dexsql.DexSqlLibrary
+import dev.kitty.app.utils.WeLogger
 import java.io.File
 
 /** Business JNI loads from business code, retaining its defining ClassLoader ownership. */
 object NativeLoader {
+    private const val TAG = "NativeLoader"
+
     private val libraries =
         listOf("androidx.graphics.path", "kitty_native", DexSqlLibrary.LIBRARY_NAME)
     private lateinit var nativeDirectory: File
@@ -38,6 +41,16 @@ object NativeLoader {
         // which throws once that directory disappears with the host process still running.
         for (name in libraries) {
             val library = File(nativeDirectory, "lib$name.so")
+            // "couldn't find libxxx.so" used to appear intermittently on hardened ROMs with no trace
+            // of what the directory looked like; record it so the next occurrence is diagnosable.
+            WeLogger.d(
+                TAG,
+                "loading $name: $library exists=${library.isFile} readable=${library.canRead()} " +
+                    "size=${library.length()}",
+            )
+            if (!library.isFile || !library.canRead()) {
+                WeLogger.e(TAG, "missing business library $library; directory: ${nativeDirectory.list()?.joinToString()}")
+            }
             require(library.isFile && library.canRead()) { "missing business library: $library" }
             check(File(owner.findLibrary(name)!!).canonicalFile == library.canonicalFile) {
                 "business library resolves outside its verified directory: $name"
