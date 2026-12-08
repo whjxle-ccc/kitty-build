@@ -2,6 +2,7 @@ package dev.kitty.app.features.items.system.predictive_back
 
 import android.app.Activity
 import android.os.Build
+import android.os.SystemClock
 import android.view.ViewTreeObserver
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
@@ -39,6 +40,7 @@ private constructor(
     private val idleBridge = IdleBridge()
 
     private var callbackRegistered = false
+    private var lastPromote = 0L
     private var gestureActive = false
     private var driver: PreviewDriver? = null
     private var replayingIdleBack = false
@@ -49,7 +51,22 @@ private constructor(
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         syncRegistration()
+        promoteIfViewer()
         true
+    }
+
+    /**
+     * Viewers register their own back callback (to close the page) after we did, which puts theirs
+     * on top of ours: the system then animates through it and the preview never starts. Re-arm on a
+     * low cadence, never mid-gesture, so ours stays the one the platform asks for progress.
+     */
+    private fun promoteIfViewer() {
+        if (!host.previewsAtOverlayPriority || !callbackRegistered || gestureActive) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPromote < PROMOTE_INTERVAL_MS) return
+        lastPromote = now
+        dispatcher.unregisterOnBackInvokedCallback(callback)
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
     }
 
     private val callback =
@@ -219,6 +236,9 @@ private constructor(
 
         /** `BackEvent.EDGE_NONE` (API 36), used for key presses. */
         private const val EDGE_NONE = 2
+
+        /** How often a viewer's callback is re-armed above WeChat's own. */
+        private const val PROMOTE_INTERVAL_MS = 400L
 
         private val REGISTER_SYSTEM_CALLBACK =
             OnBackInvokedDispatcher::class.reflekt().firstMethod {

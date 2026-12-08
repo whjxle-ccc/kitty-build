@@ -687,6 +687,57 @@ object PredictiveBackGestures : SwitchFeature() {
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
             "androidx=${hasEnabledAndroidxBackCallback(activity)}"
 
+    // --- In-window viewers: the chat image preview is a layer, not a page ---
+
+    /** A layer that covers at least this fraction of the window counts as full screen. */
+    private const val FULL_SCREEN_FRACTION = 0.95f
+
+    private var overlayLogged: String? = null
+
+    /**
+     * The topmost full-screen layer inside [activity]'s window that is not the chat page itself —
+     * the in-window image/video viewer. Null when the window only shows an ordinary page.
+     *
+     * The chat page is recognised by hosting a [ChatFooter]: a full-screen child that has the input
+     * bar in it is the page, anything else covering the window is an overlay drawn on top of it.
+     */
+    fun inWindowOverlay(activity: Activity): View? {
+        val decor = activity.window.decorView
+        val width = decor.width
+        val height = decor.height
+        if (width <= 0 || height <= 0) return null
+        val content = activity.findViewById<View>(android.R.id.content) ?: return null
+        // Only a window that hosts a chat page can have a viewer laid over it.
+        if (content.findFirst { it is ChatFooter } == null) return null
+        val found = overlayIn(content, width, height) ?: return null
+        // log once per distinct layer so a failed preview can be traced to the wrong view
+        val tag = "${found.javaClass.name}@${Integer.toHexString(System.identityHashCode(found))}"
+        if (tag != overlayLogged) {
+            overlayLogged = tag
+            WeLogger.d(TAG, "overlay layer ${found.javaClass.name} ${found.width}x${found.height}")
+        }
+        return found
+    }
+
+    /** Deepest, topmost full-screen child that does not host the chat footer. */
+    private fun overlayIn(view: View, width: Int, height: Int): View? {
+        if (!view.isShown) return null
+        if (
+            view.width < width * FULL_SCREEN_FRACTION ||
+                view.height < height * FULL_SCREEN_FRACTION
+        )
+            return null
+        val group = view as? ViewGroup
+        if (group != null) {
+            for (i in group.childCount - 1 downTo 0) {
+                overlayIn(group.getChildAt(i), width, height)?.let {
+                    return it
+                }
+            }
+        }
+        return if (view.findFirst { it is ChatFooter } != null) null else view
+    }
+
     // --- ChattingUI: the standalone chat page opened without the home UI ---
 
     /**

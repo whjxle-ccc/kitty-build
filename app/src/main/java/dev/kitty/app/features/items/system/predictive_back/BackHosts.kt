@@ -138,6 +138,14 @@ class ChattingBackHost(private val activity: Activity) : BackHost {
     /** The whole activity is the chat page, so a driven swipe always commits instead of cancelling. */
     override fun isChatForeground() = true
 
+    override fun commitsOnRelease() = true
+
+    /** A viewer opened from this chat is a layer on top of the page, not a page of its own. */
+    override fun openCustomPreview(x: Float, y: Float, exit: () -> Unit): PreviewDriver? =
+        PredictiveBackGestures.inWindowOverlay(activity)?.let {
+            SinglePageScaleDriver.start(it, activity, exit)
+        }
+
     @RequiresApi(Build.VERSION_CODES.R)
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
 }

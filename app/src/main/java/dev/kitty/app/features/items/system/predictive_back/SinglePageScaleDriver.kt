@@ -85,12 +85,16 @@ private constructor(
         /** Null when the page has no content view to transform. */
         fun start(activity: Activity, exit: () -> Unit): SinglePageScaleDriver? {
             val content = activity.findViewById<View>(android.R.id.content) ?: return null
+            return start(content, activity, exit)
+        }
+
+        /** Scales [layer]: the page content, or an in-window viewer laid over the chat. */
+        fun start(layer: View, activity: Activity, exit: () -> Unit): SinglePageScaleDriver {
             WeLogger.d(
                 TAG,
-                "viewer preview on ${activity.javaClass.simpleName}: " +
-                    "${content.width}x${content.height}",
+                "viewer preview on ${layer.javaClass.simpleName} ${layer.width}x${layer.height}",
             )
-            return SinglePageScaleDriver(activity, content, exit)
+            return SinglePageScaleDriver(activity, layer, exit)
         }
     }
 }
