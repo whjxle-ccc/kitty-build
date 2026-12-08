@@ -119,6 +119,10 @@ private constructor(
             return
         }
         driver = started
+        WeLogger.d(
+            TAG,
+            "gesture on ${activity.javaClass.name}: ${started.javaClass.simpleName}",
+        )
     }
 
     private fun endGesture() {
@@ -142,7 +146,8 @@ private constructor(
         if (needed == callbackRegistered || gestureActive || isSystemBackGestureInProgress()) return
         if (needed) {
             dispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                if (host.previewsAtOverlayPriority) OnBackInvokedDispatcher.PRIORITY_OVERLAY
+                else OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 callback,
             )
         } else {

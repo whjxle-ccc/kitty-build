@@ -52,6 +52,14 @@ interface BackHost {
      */
     fun commitsOnRelease(): Boolean = isChatForeground()
 
+    /**
+     * Whether the callback has to sit above the page's own back callbacks. Viewers register their
+     * own `OnBackInvokedCallback` (to close the page), which would otherwise receive the animation
+     * instead of the preview.
+     */
+    val previewsAtOverlayPriority: Boolean
+        get() = false
+
     /** WeChat's own swipe engine as the preview, or null when there is nothing to drag. */
     fun openPreview(x: Float, y: Float): PreviewDriver? {
         val layout = readyChatSwipeLayout() ?: return null
@@ -144,6 +152,9 @@ class GalleryBackHost(private val activity: Activity) : BackHost {
 
     /** The page underneath is what the preview reveals, so it has to run while BACK would leave. */
     override val previewsWhileIdle: Boolean
+        get() = true
+
+    override val previewsAtOverlayPriority: Boolean
         get() = true
 
     override fun commitsOnRelease() = true

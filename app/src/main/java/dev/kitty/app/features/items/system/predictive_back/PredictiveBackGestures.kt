@@ -1045,11 +1045,8 @@ object PredictiveBackGestures : SwitchFeature() {
             .hookAfter {
                 val activity = thisObject as Activity
                 val kind = hostKindOf(activity.javaClass.name)
-                if (kind == null) {
-                    if (activity.javaClass.name.looksLikeViewer())
-                        WeLogger.d(TAG, "${activity.javaClass.name}: not modelled (viewer?)")
-                    return@hookAfter
-                }
+                WeLogger.d(TAG, "created ${activity.javaClass.name} kind=${kind ?: "none"}")
+                if (kind == null) return@hookAfter
                 val host =
                     when (kind) {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
