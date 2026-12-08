@@ -451,8 +451,11 @@ object PredictiveBackGestures : SwitchFeature() {
      * handler is one of the verified [leavingBackHandlers].
      */
     fun hostKindOf(className: String): HostKind? {
-        if (className in hostKinds) return hostKinds[className]
-        val kind = classify(className)
+        // Only positive results are cached. A null usually means the class was not loaded yet when
+        // handleLaunchActivity ran; caching it would keep that page legacy for the rest of the
+        // process, which is exactly what happened on the notification entry path.
+        hostKinds[className]?.let { return it }
+        val kind = classify(className) ?: return null
         hostKinds[className] = kind
         return kind
     }
@@ -1012,7 +1015,10 @@ object PredictiveBackGestures : SwitchFeature() {
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
-                if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
+                if (isModuleActivity(info, intent) || kind != null) {
+                    PredictiveBackFlags.enable(info)
+                    if (kind != null) WeLogger.d(TAG, "opted in ${info.name} as $kind")
+                }
                 // Collapse the home page's inline chat while it is still on screen: once the
                 // standalone chat covers it, it never gets another draw pass and a driven swipe
                 // would uncover a blank home page instead of the conversation list.
