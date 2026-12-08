@@ -491,6 +491,10 @@ object PredictiveBackGestures : SwitchFeature() {
         explicitKinds[className]?.let {
             return it
         }
+        // WeChat renames and splits its viewers between versions (ImageGalleryUI, SnsGalleryUI,
+        // MediaGalleryContainerUI, ...), all of them full-screen "close this page" activities. Match
+        // on the name instead of chasing every class in every build.
+        if (className.contains("Gallery")) return HostKind.GALLERY
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
         // consuming (panels, voice input, multi-select), so the `declaresBackHandler` check below
@@ -969,6 +973,13 @@ object PredictiveBackGestures : SwitchFeature() {
         }
     }
 
+    /** Diagnostic: did a page we would expect to be a viewer slip past [classify]? */
+    private fun String.looksLikeViewer(): Boolean =
+        contains("Gallery", true) ||
+            contains("Video", true) ||
+            contains("Image", true) ||
+            contains("Media", true)
+
     private fun Class<*>.isNamed(className: String): Boolean {
         var current: Class<*>? = this
         while (current != null) {
@@ -1033,7 +1044,12 @@ object PredictiveBackGestures : SwitchFeature() {
             }
             .hookAfter {
                 val activity = thisObject as Activity
-                val kind = hostKindOf(activity.javaClass.name) ?: return@hookAfter
+                val kind = hostKindOf(activity.javaClass.name)
+                if (kind == null) {
+                    if (activity.javaClass.name.looksLikeViewer())
+                        WeLogger.d(TAG, "${activity.javaClass.name}: not modelled (viewer?)")
+                    return@hookAfter
+                }
                 val host =
                     when (kind) {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
