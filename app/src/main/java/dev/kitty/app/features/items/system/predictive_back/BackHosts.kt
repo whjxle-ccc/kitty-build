@@ -88,6 +88,16 @@ class LauncherBackHost(private val activity: Activity) : BackHost {
 
     override fun isChatForeground() = PredictiveBackGestures.isLauncherChatForeground(activity)
 
+    /**
+     * Only when the in-window chat is in front: the page itself is full screen, so the layer search
+     * must not run on the plain home screen where every child looks like a viewer.
+     */
+    override fun openCustomPreview(x: Float, y: Float, exit: () -> Unit): PreviewDriver? {
+        if (!isChatForeground()) return null
+        val layer = PredictiveBackGestures.inWindowOverlay(activity) ?: return null
+        return SinglePageScaleDriver.start(layer, activity, exit)
+    }
+
     override fun consumedOutsideKeyChain() = WeLauncherBackApi.isConsumedThisFrame(activity)
 
     // Leaving LauncherUI only moves the task back.

@@ -702,14 +702,18 @@ object PredictiveBackGestures : SwitchFeature() {
      * bar in it is the page, anything else covering the window is an overlay drawn on top of it.
      */
     fun inWindowOverlay(activity: Activity): View? {
-        val decor = activity.window.decorView
+        val decor = activity.window.decorView as ViewGroup
         val width = decor.width
         val height = decor.height
         if (width <= 0 || height <= 0) return null
-        val content = activity.findViewById<View>(android.R.id.content) ?: return null
         // Only a window that hosts a chat page can have a viewer laid over it.
-        if (content.findFirst { it is ChatFooter } == null) return null
-        val found = overlayIn(content, width, height) ?: return null
+        if (decor.findFirst { it is ChatFooter } == null) return null
+        var found: View? = null
+        for (i in decor.childCount - 1 downTo 0) {
+            found = overlayIn(decor.getChildAt(i), width, height)
+            if (found != null) break
+        }
+        found ?: return null
         // log once per distinct layer so a failed preview can be traced to the wrong view
         val tag = "${found.javaClass.name}@${Integer.toHexString(System.identityHashCode(found))}"
         if (tag != overlayLogged) {
