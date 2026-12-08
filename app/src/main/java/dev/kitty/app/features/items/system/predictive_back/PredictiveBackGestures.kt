@@ -124,6 +124,11 @@ object PredictiveBackGestures : SwitchFeature() {
         "com.tencent.mm.ui.chatting.gallery.MediaHistoryGalleryUI"
     private const val MEDIA_GALLERY_CONTAINER_UI = "com.tencent.mm.ui.media.MediaGalleryContainerUI"
     private const val IMAGE_PREVIEW_UI = "com.tencent.mm.plugin.gallery.ui.ImagePreviewUI"
+    private const val IMAGE_GALLERY_GRID_UI =
+        "com.tencent.mm.ui.chatting.gallery.ImageGalleryGridUI"
+    private const val SNS_GALLERY_UI = "com.tencent.mm.plugin.sns.ui.SnsGalleryUI"
+    private const val GESTURE_GALLERY_UI =
+        "com.tencent.mm.plugin.subapp.ui.gallery.GestureGalleryUI"
     private const val SNS_HEADER_UIC =
         "com.tencent.mm.plugin.sns.ui.improve.component.header.ImproveHeaderUIC"
     private const val SNS_COVER_LAYOUT =
@@ -464,6 +469,9 @@ object PredictiveBackGestures : SwitchFeature() {
             MEDIA_HISTORY_GALLERY_UI to HostKind.GALLERY,
             MEDIA_GALLERY_CONTAINER_UI to HostKind.GALLERY,
             IMAGE_PREVIEW_UI to HostKind.GALLERY,
+            IMAGE_GALLERY_GRID_UI to HostKind.GALLERY,
+            SNS_GALLERY_UI to HostKind.GALLERY,
+            GESTURE_GALLERY_UI to HostKind.GALLERY,
         )
 
     /**
