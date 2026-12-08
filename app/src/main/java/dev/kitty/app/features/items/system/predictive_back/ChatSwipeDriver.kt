@@ -21,7 +21,7 @@ class ChatSwipeDriver
 private constructor(
     private val layout: ViewGroup,
     private val content: View,
-) {
+) : PreviewDriver {
     private val downTime = SystemClock.uptimeMillis()
     private val y = layout.height / 2f
     private val stepPx = RELEASE_STEP_DP * layout.resources.displayMetrics.density
@@ -30,11 +30,11 @@ private constructor(
     private var lastTime = downTime
 
     /** Whether the layout can still receive the stream. */
-    val isAttached: Boolean
+    override val isAttached: Boolean
         get() = layout.isAttachedToWindow
 
     /** Slides the chat to [progress] of its width, capped below the engine's 0.99 pop-out. */
-    fun moveToProgress(progress: Float) {
+    override fun moveToProgress(progress: Float) {
         val offset = (progress * content.width).coerceIn(0f, content.width * MAX_OFFSET_FRACTION)
         val x = captureX + offset
         if (x == lastX) return
@@ -42,14 +42,14 @@ private constructor(
     }
 
     /** Releases with a rightward fling: the engine settles off-screen and pops the chat. */
-    fun commit() = release(stepPx)
+    override fun commit() = release(stepPx)
 
     /**
      * Releases back to the start. After the platform springs progress to 0 the chat is already
      * there and a plain UP settles it; a cancel that skipped the spring gets a leftward fling
      * first.
      */
-    fun cancel() {
+    override fun cancel() {
         if (content.left > 0) release(-stepPx) else end(MotionEvent.ACTION_UP)
     }
 

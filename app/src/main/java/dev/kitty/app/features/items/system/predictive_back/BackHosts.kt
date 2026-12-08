@@ -36,6 +36,38 @@ interface BackHost {
 
     /** State dump for diagnostics. */
     fun describe(): String
+
+    /**
+     * Whether the preview must run even while a legacy BACK would leave the page. Chat hosts ride
+     * the platform's own leaving animation there; a page that covers another page needs its own
+     * preview to show what is behind, and the platform has nothing to animate in its place.
+     */
+    val previewsWhileIdle: Boolean
+        get() = false
+
+    /**
+     * Whether releasing the gesture leaves the page instead of springing the preview back. Chat
+     * hosts commit only while the chat is foreground; pages that always close on BACK commit
+     * unconditionally.
+     */
+    fun commitsOnRelease(): Boolean = isChatForeground()
+
+    /** WeChat's own swipe engine as the preview, or null when there is nothing to drag. */
+    fun openPreview(x: Float, y: Float): PreviewDriver? {
+        val layout = readyChatSwipeLayout() ?: return null
+        return ChatSwipeDriver.start(layout, layout.targetContentView)
+            ?: // A page whose gesture switch was just turned back on rejects the first synthetic
+            // stream and accepts the next one, which is why a second swipe used to be needed. The
+            // failed attempt already cancelled itself, so retrying here keeps the behaviour to one
+            // swipe without leaving the engine displaced.
+            ChatSwipeDriver.start(layout, layout.targetContentView)
+    }
+
+    /**
+     * Preview that does not go through WeChat's swipe engine. [exit] runs the page's own legacy
+     * back once the preview has animated out.
+     */
+    fun openCustomPreview(x: Float, y: Float, exit: () -> Unit): PreviewDriver? = null
 }
 
 /** LauncherUI: home screen, overlays and the in-window chat (`NewChattingTabUI`). */
@@ -100,4 +132,24 @@ class ChattingBackHost(private val activity: Activity) : BackHost {
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
+}
+
+/**
+ * The full-screen viewers (`ImageGalleryUI`, the Moments video page, the chat media history): the
+ * page covers another page, so BACK always closes it and the preview shrinks the page onto what is
+ * behind.
+ */
+class GalleryBackHost(private val activity: Activity) : BackHost {
+    override fun isIdle() = PredictiveBackGestures.areStandardConsumersIdle(activity)
+
+    /** The page underneath is what the preview reveals, so it has to run while BACK would leave. */
+    override val previewsWhileIdle: Boolean
+        get() = true
+
+    override fun commitsOnRelease() = true
+
+    override fun openCustomPreview(x: Float, y: Float, exit: () -> Unit): PreviewDriver? =
+        SinglePageScaleDriver.start(activity, exit)
+
+    override fun describe() = PredictiveBackGestures.describeStandardState(activity)
 }

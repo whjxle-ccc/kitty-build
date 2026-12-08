@@ -115,6 +115,13 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val LANGUAGE_CHOICE_LAYOUT =
         "com.tencent.mm.plugin.transvoice.ui.LanguageChoiceLayout"
     private const val SWIPE_BACK_LAYOUT = "com.tencent.mm.ui.widget.SwipeBackLayout"
+
+    /** The image viewer, the Moments video page and the chat media history. */
+    private const val IMAGE_GALLERY_UI = "com.tencent.mm.ui.chatting.gallery.ImageGalleryUI"
+    private const val SNS_ONLINE_VIDEO_ACTIVITY =
+        "com.tencent.mm.plugin.sns.ui.SnsOnlineVideoActivity"
+    private const val MEDIA_HISTORY_GALLERY_UI =
+        "com.tencent.mm.ui.chatting.gallery.MediaHistoryGalleryUI"
     private const val SNS_HEADER_UIC =
         "com.tencent.mm.plugin.sns.ui.improve.component.header.ImproveHeaderUIC"
     private const val SNS_COVER_LAYOUT =
@@ -435,9 +442,25 @@ object PredictiveBackGestures : SwitchFeature() {
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
+
+        /** Full-screen viewers ([IMAGE_GALLERY_UI] and friends): BACK always closes the page. */
+        GALLERY,
     }
 
     private val hostKinds = HashMap<String, HostKind?>()
+
+    /**
+     * Pages whose back semantics are modelled explicitly instead of inferred from "does this class
+     * declare a handler": the full-screen viewers always close the page on BACK, and their preview
+     * shrinks the page onto what is behind it. Matching is by exact class name; subclasses keep
+     * whatever their own handlers say.
+     */
+    private val explicitKinds =
+        mapOf(
+            IMAGE_GALLERY_UI to HostKind.GALLERY,
+            SNS_ONLINE_VIDEO_ACTIVITY to HostKind.GALLERY,
+            MEDIA_HISTORY_GALLERY_UI to HostKind.GALLERY,
+        )
 
     /**
      * How [className] is handled, or null to keep it legacy: it is not a WeChat MMFragmentActivity,
@@ -453,6 +476,9 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
+        explicitKinds[className]?.let {
+            return it
+        }
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
         // consuming (panels, voice input, multi-select), so the `declaresBackHandler` check below
@@ -1002,6 +1028,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
+                        HostKind.GALLERY -> GalleryBackHost(activity)
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
                 WeLogger.d(

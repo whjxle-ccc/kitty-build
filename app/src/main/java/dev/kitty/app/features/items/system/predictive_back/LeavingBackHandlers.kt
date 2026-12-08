@@ -100,7 +100,6 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.pluginsdk.ui.tools.AppChooserUI",
         "com.tencent.mm.ui.AllRemindMsgUI",
         "com.tencent.mm.ui.chatting.TextPreviewUI",
-        "com.tencent.mm.ui.chatting.gallery.MediaHistoryGalleryUI",
         "com.tencent.mm.ui.tools.MultiStageCitySelectUI",
         "com.tencent.mm.ui.tools.ShowImageUI",
         "com.tencent.mm.ui.transmit.RetransmitPreviewUI",
@@ -115,4 +114,15 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.plugin.subapp.ui.pluginapp.AddMoreFriendsUI",
         "com.tencent.mm.plugin.wallet.pay.ui.WalletPayDeductUI",
         "com.tencent.mm.ui.voicesearch.SearchConversationResultUI",
+        // 常用二级页（8.0.7x 里 BACK 直接 finish）。某个页面若出现「BACK 被吃掉」或
+        // 「动画播了页面没走」，删掉对应行即可退回 legacy。
+        "com.tencent.mm.plugin.profile.ui.ContactInfoUI",
+        "com.tencent.mm.plugin.profile.ui.ContactMoreInfoUI",
+        "com.tencent.mm.plugin.profile.ui.PermissionSettingUI",
+        "com.tencent.mm.plugin.profile.ui.ProfileSettingUI",
+        "com.tencent.mm.plugin.profile.ui.CommonChatroomInfoUI",
+        "com.tencent.mm.chatroom.ui.ChatroomInfoUI",
+        "com.tencent.mm.chatroom.ui.RoomInfoUI",
+        "com.tencent.mm.chatroom.ui.SelectMemberUI",
+        "com.tencent.mm.plugin.setting.ui.setting.ColorfulChatroomQRCodeUI",
     )
