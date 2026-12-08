@@ -100,15 +100,22 @@ object RepeatMessages : SwitchFeature(), WeChatMessageContextMenuApi.IMenuItemsP
                 repeatEmoji(msgInfo)
             }
 
-            // Links, mini programs, files, cards and locations all carry their content as XML;
-            // replaying that XML is the same path WeChat uses when the message is forwarded.
-            MessageType.APP,
-            MessageType.CARD,
-            MessageType.LOCATION,
-            MessageType.SYSTEM_LOCATION -> {
+            // Links, mini programs and files carry an <appmsg> document; replaying it is the same
+            // path WeChat uses when the message is forwarded.
+            MessageType.APP -> {
                 val sent = WeMessageApi.sendXmlAppMsg(msgInfo.talker, msgInfo.actualContent)
                 WeLogger.i(TAG, "repeat xml message: type=${msgInfo.typeCode} accepted=$sent")
                 sent
+            }
+
+            // Locations and cards put a <msg> document here, not an <appmsg> one. Sending it through
+            // sendXmlAppMsg made WeChat render an empty card with a red exclamation mark, which is
+            // worse than reporting a failure: refuse instead.
+            MessageType.CARD,
+            MessageType.LOCATION,
+            MessageType.SYSTEM_LOCATION -> {
+                WeLogger.w(TAG, "repeat: type ${msgInfo.typeCode} has no appmsg body, skipped")
+                false
             }
 
             MessageType.QUOTE -> {
