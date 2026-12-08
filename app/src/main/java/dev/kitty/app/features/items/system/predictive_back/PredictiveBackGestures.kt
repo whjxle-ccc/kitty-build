@@ -459,10 +459,16 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
+        // Name-first for the two pages that must be opted in explicitly. This runs from
+        // handleLaunchActivity, before the activity class is guaranteed to be loaded; a null Class
+        // makes the chain below empty and silently skips the platform opt-in, which is why the same
+        // page got predictive back from one entry point but not from another.
+        if (className == RECORD_DETAIL_UI) return HostKind.RECORD
+        if (className == CHATTING_UI) return HostKind.CHATTING
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
-        // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
-        // consuming (panels, voice input, multi-select), so the `declaresBackHandler` check below
-        // would keep it legacy and it would never preview the page underneath.
+        // Subclasses of the standalone chat page (chatting.variants.*) still need the chain walk:
+        // their own back handling mixes leaving with consuming (panels, voice input, multi-select),
+        // so the `declaresBackHandler` check below would keep them legacy.
         if (chain.any { it.name == CHATTING_UI }) return HostKind.CHATTING
         if (chain.any { it.name == RECORD_DETAIL_UI }) return HostKind.RECORD
         val modelledBase = chain.indexOfFirst {
