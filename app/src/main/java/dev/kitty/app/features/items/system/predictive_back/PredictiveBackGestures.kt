@@ -438,9 +438,6 @@ object PredictiveBackGestures : SwitchFeature() {
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
-
-        /** [RECORD_DETAIL_UI]: a forwarded chat-history page, a plain fragment-activity screen. */
-        RECORD,
     }
 
     private val hostKinds = HashMap<String, HostKind?>()
@@ -466,14 +463,15 @@ object PredictiveBackGestures : SwitchFeature() {
         // handleLaunchActivity, before the activity class is guaranteed to be loaded; a null Class
         // makes the chain below empty and silently skips the platform opt-in, which is why the same
         // page got predictive back from one entry point but not from another.
-        if (className == RECORD_DETAIL_UI) return HostKind.RECORD
+        // Standard page path on purpose: a driven swipe does not work on this screen's
+        // SwipeBackLayout, and going that way lost the platform preview it used to have.
+        if (className == RECORD_DETAIL_UI) return HostKind.STANDARD
         if (className == CHATTING_UI) return HostKind.CHATTING
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // Subclasses of the standalone chat page (chatting.variants.*) still need the chain walk:
         // their own back handling mixes leaving with consuming (panels, voice input, multi-select),
         // so the `declaresBackHandler` check below would keep them legacy.
         if (chain.any { it.name == CHATTING_UI }) return HostKind.CHATTING
-        if (chain.any { it.name == RECORD_DETAIL_UI }) return HostKind.RECORD
         val modelledBase = chain.indexOfFirst {
             it.name == BASE_CONVERSATION_UI || it.name == MM_FRAGMENT_ACTIVITY
         }
@@ -669,24 +667,6 @@ object PredictiveBackGestures : SwitchFeature() {
      * because the chat fragment is not reachable from this activity the way it is from
      * `BaseConversationUI`.
      */
-    /**
-     * [RECORD_DETAIL_UI] leaves when nothing shared consumes BACK and its own swipe engine is idle,
-     * which lets a swipe drive WeChat's slide-out instead of the platform window transition. The
-     * page has no chat footer, so the chat-only panel checks do not apply.
-     */
-    @RequiresApi(Build.VERSION_CODES.R)
-    fun isRecordIdle(activity: Activity): Boolean =
-        areStandardConsumersIdle(activity) && chattingSwipeLayout(activity) == null
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    fun readyRecordSwipeLayout(activity: Activity): SwipeBackLayout? =
-        if (areStandardConsumersIdle(activity)) chattingSwipeLayout(activity) else null
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    fun describeRecordState(activity: Activity): String =
-        "standard=${areStandardConsumersIdle(activity)} " +
-            "swipe=${chattingSwipeLayout(activity) != null}"
-
     @RequiresApi(Build.VERSION_CODES.R)
     fun isChattingIdle(activity: Activity): Boolean =
         !isChattingMultiWindow(activity) &&
@@ -1039,8 +1019,6 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
-                        HostKind.RECORD ->
-                            RecordDetailBackHost(activity).also { primeChattingSwipe(activity) }
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
                 WeLogger.d(
