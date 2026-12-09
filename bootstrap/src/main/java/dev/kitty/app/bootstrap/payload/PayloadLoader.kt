@@ -34,18 +34,21 @@ class PreparedPayload(
     private val archive: ZipFile,
 ) : Closeable {
     /**
-     * Removes the plaintext libraries once the payload has loaded them. A deleted file stays mapped, but
-     * the class loader's `findLibrary` stops resolving it, so any later `System.loadLibrary` from payload
-     * code would throw. Each file is therefore replaced by an empty placeholder through an atomic rename:
-     * the library path never stops resolving, so a concurrent `findLibrary` still finds it, and ART
-     * returns the handle it already mapped for that path instead of reading the placeholder.
+     * Keeps the extracted libraries where they are.
+     *
+     * Replacing each library with an empty placeholder through a rename kept the path resolvable for
+     * the instance that mapped it, but switching accounts re-initializes the payload inside the same
+     * host process: the second `System.loadLibrary` then resolves the placeholder (or a directory
+     * that was already swept) and startup fails with `couldn't find "libandroidx.graphics.path.so"`
+     * until WeChat is restarted. The bytes were never removed by the rename either, so the only thing
+     * it bought was a broken retry.
+     *
+     * The directory lives in WeChat's private storage next to the payload APK that it was extracted
+     * from, and directories of dead processes are still removed by [sweepNativeRoot] on the next
+     * start, so nothing outlives the process that owns it.
      */
     fun scrubNativeLibraries() {
-        nativeDirectory.listFiles()?.forEach { library ->
-            val placeholder = File(nativeDirectory, "${library.name}.${UUID.randomUUID()}.scrub")
-            check(placeholder.createNewFile()) { "cannot create scrub placeholder: $placeholder" }
-            check(placeholder.renameTo(library)) { "cannot scrub native library: $library" }
-        }
+        BootstrapLog.i("PayloadLoader", "keeping extracted libraries for a possible re-initialization")
     }
 
     /** Only for a failed startup; never close the input of an active payload. */
