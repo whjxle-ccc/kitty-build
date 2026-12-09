@@ -40,7 +40,7 @@ object NativeLoader {
         // System.loadLibrary would have to resolve the library file through the scrubbed directory,
         // which throws once that directory disappears with the host process still running.
         for (name in libraries) {
-            val library = File(nativeDirectory, "lib$name.so")
+            val library = resolve(File(nativeDirectory, "lib$name.so"))
             // "couldn't find libxxx.so" used to appear intermittently on hardened ROMs with no trace
             // of what the directory looked like; record it so the next occurrence is diagnosable.
             WeLogger.d(
@@ -59,9 +59,32 @@ object NativeLoader {
         }
         // DexSqlNative's initializer calls DexSqlLibrary.ensureLoaded(); recording the library as
         // loaded keeps the first DexSQL query from calling System.loadLibrary again.
-        DexSqlLibrary.load(File(nativeDirectory, "lib${DexSqlLibrary.LIBRARY_NAME}.so"))
+        DexSqlLibrary.load(
+            resolve(File(nativeDirectory, "lib${DexSqlLibrary.LIBRARY_NAME}.so"))
+        )
         check(DexSqlLibrary.isLoaded) { "dexsql native library did not load" }
         loaded = true
+    }
+
+    /**
+     * The bootstrap scrubs the extracted copies once the payload has started. Switching accounts
+     * re-initializes the payload inside the same host process, and the second initialization then
+     * finds a directory whose libraries were renamed to `libX.so.<uuid>.scrub` and fails with
+     * "couldn't find libandroidx.graphics.path.so" — the plaintext bytes were never removed, only
+     * moved, so putting the file back keeps the same exposure and lets the retry succeed.
+     */
+    private fun resolve(library: File): File {
+        if (library.isFile) return library
+        val scrubbed =
+            library.parentFile
+                ?.listFiles { file ->
+                    file.name.startsWith("${library.name}.") && file.name.endsWith(".scrub")
+                }
+                ?.firstOrNull() ?: return library
+        if (scrubbed.renameTo(library)) {
+            WeLogger.w(TAG, "restored ${library.name} from ${scrubbed.name}")
+        }
+        return library
     }
 
     /**
