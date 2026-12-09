@@ -115,20 +115,6 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val LANGUAGE_CHOICE_LAYOUT =
         "com.tencent.mm.plugin.transvoice.ui.LanguageChoiceLayout"
     private const val SWIPE_BACK_LAYOUT = "com.tencent.mm.ui.widget.SwipeBackLayout"
-
-    /** The image viewer, the Moments video page and the chat media history. */
-    private const val IMAGE_GALLERY_UI = "com.tencent.mm.ui.chatting.gallery.ImageGalleryUI"
-    private const val SNS_ONLINE_VIDEO_ACTIVITY =
-        "com.tencent.mm.plugin.sns.ui.SnsOnlineVideoActivity"
-    private const val MEDIA_HISTORY_GALLERY_UI =
-        "com.tencent.mm.ui.chatting.gallery.MediaHistoryGalleryUI"
-    private const val MEDIA_GALLERY_CONTAINER_UI = "com.tencent.mm.ui.media.MediaGalleryContainerUI"
-    private const val IMAGE_PREVIEW_UI = "com.tencent.mm.plugin.gallery.ui.ImagePreviewUI"
-    private const val IMAGE_GALLERY_GRID_UI =
-        "com.tencent.mm.ui.chatting.gallery.ImageGalleryGridUI"
-    private const val SNS_GALLERY_UI = "com.tencent.mm.plugin.sns.ui.SnsGalleryUI"
-    private const val GESTURE_GALLERY_UI =
-        "com.tencent.mm.plugin.subapp.ui.gallery.GestureGalleryUI"
     private const val SNS_HEADER_UIC =
         "com.tencent.mm.plugin.sns.ui.improve.component.header.ImproveHeaderUIC"
     private const val SNS_COVER_LAYOUT =
@@ -449,30 +435,9 @@ object PredictiveBackGestures : SwitchFeature() {
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
-
-        /** Full-screen viewers ([IMAGE_GALLERY_UI] and friends): BACK always closes the page. */
-        GALLERY,
     }
 
     private val hostKinds = HashMap<String, HostKind?>()
-
-    /**
-     * Pages whose back semantics are modelled explicitly instead of inferred from "does this class
-     * declare a handler": the full-screen viewers always close the page on BACK, and their preview
-     * shrinks the page onto what is behind it. Matching is by exact class name; subclasses keep
-     * whatever their own handlers say.
-     */
-    private val explicitKinds =
-        mapOf(
-            IMAGE_GALLERY_UI to HostKind.GALLERY,
-            SNS_ONLINE_VIDEO_ACTIVITY to HostKind.GALLERY,
-            MEDIA_HISTORY_GALLERY_UI to HostKind.GALLERY,
-            MEDIA_GALLERY_CONTAINER_UI to HostKind.GALLERY,
-            IMAGE_PREVIEW_UI to HostKind.GALLERY,
-            IMAGE_GALLERY_GRID_UI to HostKind.GALLERY,
-            SNS_GALLERY_UI to HostKind.GALLERY,
-            GESTURE_GALLERY_UI to HostKind.GALLERY,
-        )
 
     /**
      * How [className] is handled, or null to keep it legacy: it is not a WeChat MMFragmentActivity,
@@ -488,13 +453,6 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
-        explicitKinds[className]?.let {
-            return it
-        }
-        // WeChat renames and splits its viewers between versions (ImageGalleryUI, SnsGalleryUI,
-        // MediaGalleryContainerUI, ...), all of them full-screen "close this page" activities. Match
-        // on the name instead of chasing every class in every build.
-        if (className.contains("Gallery")) return HostKind.GALLERY
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
         // consuming (panels, voice input, multi-select), so the `declaresBackHandler` check below
@@ -686,61 +644,6 @@ object PredictiveBackGestures : SwitchFeature() {
             "vas=${isVasMode(activity)} listeners=${hasBackListeners(activity)} " +
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
             "androidx=${hasEnabledAndroidxBackCallback(activity)}"
-
-    // --- In-window viewers: the chat image preview is a layer, not a page ---
-
-    /** A layer that covers at least this fraction of the window counts as full screen. */
-    private const val FULL_SCREEN_FRACTION = 0.95f
-
-    private var overlayLogged: String? = null
-
-    /**
-     * The topmost full-screen layer inside [activity]'s window that is not the chat page itself —
-     * the in-window image/video viewer. Null when the window only shows an ordinary page.
-     *
-     * The chat page is recognised by hosting a [ChatFooter]: a full-screen child that has the input
-     * bar in it is the page, anything else covering the window is an overlay drawn on top of it.
-     */
-    fun inWindowOverlay(activity: Activity): View? {
-        val decor = activity.window.decorView as ViewGroup
-        val width = decor.width
-        val height = decor.height
-        if (width <= 0 || height <= 0) return null
-        // Only a window that hosts a chat page can have a viewer laid over it.
-        if (decor.findFirst { it is ChatFooter } == null) return null
-        var found: View? = null
-        for (i in decor.childCount - 1 downTo 0) {
-            found = overlayIn(decor.getChildAt(i), width, height)
-            if (found != null) break
-        }
-        found ?: return null
-        // log once per distinct layer so a failed preview can be traced to the wrong view
-        val tag = "${found.javaClass.name}@${Integer.toHexString(System.identityHashCode(found))}"
-        if (tag != overlayLogged) {
-            overlayLogged = tag
-            WeLogger.d(TAG, "overlay layer ${found.javaClass.name} ${found.width}x${found.height}")
-        }
-        return found
-    }
-
-    /** Deepest, topmost full-screen child that does not host the chat footer. */
-    private fun overlayIn(view: View, width: Int, height: Int): View? {
-        if (!view.isShown) return null
-        if (
-            view.width < width * FULL_SCREEN_FRACTION ||
-                view.height < height * FULL_SCREEN_FRACTION
-        )
-            return null
-        val group = view as? ViewGroup
-        if (group != null) {
-            for (i in group.childCount - 1 downTo 0) {
-                overlayIn(group.getChildAt(i), width, height)?.let {
-                    return it
-                }
-            }
-        }
-        return if (view.findFirst { it is ChatFooter } != null) null else view
-    }
 
     // --- ChattingUI: the standalone chat page opened without the home UI ---
 
@@ -1028,13 +931,6 @@ object PredictiveBackGestures : SwitchFeature() {
         }
     }
 
-    /** Diagnostic: did a page we would expect to be a viewer slip past [classify]? */
-    private fun String.looksLikeViewer(): Boolean =
-        contains("Gallery", true) ||
-            contains("Video", true) ||
-            contains("Image", true) ||
-            contains("Media", true)
-
     private fun Class<*>.isNamed(className: String): Boolean {
         var current: Class<*>? = this
         while (current != null) {
@@ -1099,16 +995,13 @@ object PredictiveBackGestures : SwitchFeature() {
             }
             .hookAfter {
                 val activity = thisObject as Activity
-                val kind = hostKindOf(activity.javaClass.name)
-                WeLogger.d(TAG, "created ${activity.javaClass.name} kind=${kind ?: "none"}")
-                if (kind == null) return@hookAfter
+                val kind = hostKindOf(activity.javaClass.name) ?: return@hookAfter
                 val host =
                     when (kind) {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
-                        HostKind.GALLERY -> GalleryBackHost(activity)
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
                 WeLogger.d(

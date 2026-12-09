@@ -100,6 +100,7 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.pluginsdk.ui.tools.AppChooserUI",
         "com.tencent.mm.ui.AllRemindMsgUI",
         "com.tencent.mm.ui.chatting.TextPreviewUI",
+        "com.tencent.mm.ui.chatting.gallery.MediaHistoryGalleryUI",
         "com.tencent.mm.ui.tools.MultiStageCitySelectUI",
         "com.tencent.mm.ui.tools.ShowImageUI",
         "com.tencent.mm.ui.transmit.RetransmitPreviewUI",
@@ -124,6 +125,6 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.chatroom.ui.ChatroomInfoUI",
         "com.tencent.mm.chatroom.ui.RoomInfoUI",
         "com.tencent.mm.chatroom.ui.SelectMemberUI",
-        "com.tencent.mm.plugin.label.ui.ContactLabelManagerUI",
         "com.tencent.mm.plugin.setting.ui.setting.ColorfulChatroomQRCodeUI",
+        "com.tencent.mm.plugin.label.ui.ContactLabelManagerUI",
     )

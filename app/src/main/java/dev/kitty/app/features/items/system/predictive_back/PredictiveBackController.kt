@@ -2,7 +2,6 @@ package dev.kitty.app.features.items.system.predictive_back
 
 import android.app.Activity
 import android.os.Build
-import android.os.SystemClock
 import android.view.ViewTreeObserver
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
@@ -40,9 +39,8 @@ private constructor(
     private val idleBridge = IdleBridge()
 
     private var callbackRegistered = false
-    private var lastPromote = 0L
     private var gestureActive = false
-    private var driver: PreviewDriver? = null
+    private var driver: ChatSwipeDriver? = null
     private var replayingIdleBack = false
     private var leftDuringReplay = false
 
@@ -51,22 +49,7 @@ private constructor(
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         syncRegistration()
-        promoteIfViewer()
         true
-    }
-
-    /**
-     * Viewers register their own back callback (to close the page) after we did, which puts theirs
-     * on top of ours: the system then animates through it and the preview never starts. Re-arm on a
-     * low cadence, never mid-gesture, so ours stays the one the platform asks for progress.
-     */
-    private fun promoteIfViewer() {
-        if (!host.previewsAtOverlayPriority || !callbackRegistered || gestureActive) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastPromote < PROMOTE_INTERVAL_MS) return
-        lastPromote = now
-        dispatcher.unregisterOnBackInvokedCallback(callback)
-        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
     }
 
     private val callback =
@@ -88,7 +71,7 @@ private constructor(
                 endGesture()
                 if (d != null) {
                     if (!d.isAttached) return@guarded
-                    if (host.commitsOnRelease()) d.commit() else d.cancel()
+                    if (host.isChatForeground()) d.commit() else d.cancel()
                     return@guarded
                 }
                 if (hideImeIfVisible(window)) return@guarded
@@ -124,22 +107,19 @@ private constructor(
         gestureActive = true
         driver = null
         if (degraded || isButtonPress(backEvent)) return
-        val exit = {
-            @Suppress("DEPRECATION") replayLegacyBack(window) { activity.onBackPressed() }
-        }
-        val started =
-            host.openCustomPreview(backEvent.touchX, backEvent.touchY, exit)
-                ?: host.openPreview(backEvent.touchX, backEvent.touchY)
-        if (started == null) {
+        val layout = host.readyChatSwipeLayout()
+        if (layout == null) {
             // Something consumes this back first; WeChat's own chain takes it on release.
             WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
             return
         }
-        driver = started
-        WeLogger.d(
-            TAG,
-            "gesture on ${activity.javaClass.name}: ${started.javaClass.simpleName}",
-        )
+        driver =
+            ChatSwipeDriver.start(layout, layout.targetContentView)
+                ?: // A page whose gesture switch was just turned back on rejects the first
+                // synthetic stream and accepts the next one, which is why a second swipe worked.
+                // The failed attempt already cancelled itself, so retrying here keeps the
+                // behaviour to one swipe without leaving the engine displaced.
+                ChatSwipeDriver.start(layout, layout.targetContentView)
     }
 
     private fun endGesture() {
@@ -153,7 +133,6 @@ private constructor(
     private fun syncRegistration() {
         val needed =
             degraded ||
-                host.previewsWhileIdle ||
                 try {
                     !host.isIdle()
                 } catch (e: Throwable) {
@@ -163,8 +142,7 @@ private constructor(
         if (needed == callbackRegistered || gestureActive || isSystemBackGestureInProgress()) return
         if (needed) {
             dispatcher.registerOnBackInvokedCallback(
-                if (host.previewsAtOverlayPriority) OnBackInvokedDispatcher.PRIORITY_OVERLAY
-                else OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 callback,
             )
         } else {
@@ -236,9 +214,6 @@ private constructor(
 
         /** `BackEvent.EDGE_NONE` (API 36), used for key presses. */
         private const val EDGE_NONE = 2
-
-        /** How often a viewer's callback is re-armed above WeChat's own. */
-        private const val PROMOTE_INTERVAL_MS = 400L
 
         private val REGISTER_SYSTEM_CALLBACK =
             OnBackInvokedDispatcher::class.reflekt().firstMethod {
