@@ -728,25 +728,34 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private fun closeHomeChatting() {
         val launcher = LauncherUI.getInstance() ?: return
-        runCatching {
-                if (launcher.isFinishing || launcher.isDestroyed) return@runCatching
-                // Right after a cold start the home page may not have finished its first layout.
-                // Collapsing its chat then leaves the restored header row laid out but never drawn —
-                // the blank strip visible in the preview — because the standalone chat covers the
-                // page before it repaints. Skipping the collapse in that case only costs the
-                // home-page preview, and the swipe falls back to the chat page underneath.
-                if (!launcher.window.decorView.isLaidOut) return@runCatching
-                if (!isLauncherChatForeground(launcher)) return@runCatching
-                launcher
-                    .reflekt()
-                    .firstMethod {
-                        name = "closeChatting"
-                        parameters(Boolean::class)
-                    }
-                    .invoke(false)
-                WeLogger.d(TAG, "closed LauncherUI chat behind the standalone chat page")
-            }
-            .onFailure { WeLogger.w(TAG, "closeHomeChatting failed: $it") }
+        if (launcher.isFinishing || launcher.isDestroyed) return
+        val decor = launcher.window.decorView
+        // Right after a cold start the home page may not have finished its first layout. Collapsing
+        // its chat then leaves the restored header row laid out but never drawn — the blank strip
+        // visible in the preview — because the standalone chat covers the page before it repaints.
+        if (!decor.isLaidOut) return
+        // The foreground flag reads false while another page is being launched over the chat (a
+        // notification or a shared file does exactly that), so it cannot gate the collapse: asking
+        // the home page to close a chat it is not showing is a no-op anyway.
+        val closed =
+            runCatching {
+                    launcher
+                        .reflekt()
+                        .firstMethod {
+                            name = "closeChatting"
+                            parameters(Boolean::class)
+                        }
+                        .invoke(false)
+                }
+                .isSuccess ||
+                runCatching {
+                    launcher.reflekt().firstMethod { name = "closeChatting" }.invoke()
+                }
+                    .isSuccess
+        // The platform previews the launcher's last drawn frame; without a draw pass the stale chat
+        // page stays in it even after the collapse.
+        decor.invalidate()
+        WeLogger.d(TAG, "home chat collapsed=$closed before the standalone chat page")
     }
 
     /**
