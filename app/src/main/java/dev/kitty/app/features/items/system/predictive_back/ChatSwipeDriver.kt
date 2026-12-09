@@ -55,16 +55,20 @@ private constructor(
 
     private fun start(): Boolean {
         val slop = ViewConfiguration.get(layout.context).scaledTouchSlop.toFloat()
+        // Claim the engine before the first synthetic event: on 15+ the system's own CANCEL arrives
+        // right after onBackStarted, and while nothing is claimed it reaches the engine and resets
+        // the drag the stream is building — which is why a rejected first attempt kept failing.
+        session = WeakReference(layout)
         dispatch(MotionEvent.ACTION_DOWN, 0f, downTime)
         dispatch(MotionEvent.ACTION_MOVE, slop + 1, downTime + 1)
         // The capture MOVE only claims the content; the next pixel proves the engine is dragging.
         dispatch(MotionEvent.ACTION_MOVE, slop + 2, downTime + 2)
         if (content.left != 1) {
             end(MotionEvent.ACTION_CANCEL)
+            session = null
             return false
         }
         captureX = slop + 1
-        session = WeakReference(layout)
         return true
     }
 
