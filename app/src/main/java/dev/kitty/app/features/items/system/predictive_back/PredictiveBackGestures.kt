@@ -103,8 +103,8 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
 
-    /** How long the first frames keep asking the chat swipe engine to come up. */
-    private const val PRIME_TIMEOUT_MS = 2_000L
+    /** How many frames the first swipe engine is asked to come up. */
+    private const val PRIME_ATTEMPTS = 3
 
     private const val BASE_CHATTING_UI_FRAGMENT =
         "com.tencent.mm.ui.chatting.BaseChattingUIFragment"
@@ -771,18 +771,23 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private fun primeChattingSwipe(activity: Activity) {
         val decor = activity.window.decorView
-        val deadline = SystemClock.uptimeMillis() + PRIME_TIMEOUT_MS
+        var attempts = 0
         fun step() {
-            if (activity.isFinishing || SystemClock.uptimeMillis() > deadline) return
+            if (activity.isFinishing) return
+            // Every attempt dispatches a synthetic DOWN/CANCEL into the page, which the list and the
+            // footer also see: retrying for the whole enter animation made the first two seconds eat
+            // taps and back. Three frames are enough to learn whether the engine answers.
+            if (attempts >= PRIME_ATTEMPTS) return
+            attempts++
             val layout = chattingSwipeLayout(activity)
-            if (layout != null) {
+            if (layout != null && layout.targetContentView.left == 0) {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
                     primed.cancel()
                     return
                 }
             }
-            decor.postOnAnimation { step() }
+            if (attempts < PRIME_ATTEMPTS) decor.postOnAnimation { step() }
         }
         decor.post(::step)
     }
