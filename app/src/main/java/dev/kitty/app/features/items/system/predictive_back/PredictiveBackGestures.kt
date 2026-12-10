@@ -103,8 +103,12 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
 
-    /** How many frames the first swipe engine is asked to come up. */
-    private const val PRIME_ATTEMPTS = 3
+    /** How often the first swipe engine is asked to come up, and how far apart. */
+    private const val PRIME_TICKS = 4
+    private const val PRIME_STEP_MS = 250L
+
+    /** Priming backs off while the user is touching the page. */
+    private const val TOUCH_GRACE_MS = 400L
 
     private const val BASE_CHATTING_UI_FRAGMENT =
         "com.tencent.mm.ui.chatting.BaseChattingUIFragment"
@@ -771,15 +775,16 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private fun primeChattingSwipe(activity: Activity) {
         val decor = activity.window.decorView
-        var attempts = 0
+        var ticks = 0
         fun step() {
             if (activity.isFinishing) return
-            // Every attempt dispatches a synthetic DOWN/CANCEL into the page, which the list and the
-            // footer also see: retrying for the whole enter animation made the first two seconds eat
-            // taps and back. Three frames are enough to learn whether the engine answers.
-            if (attempts >= PRIME_ATTEMPTS) return
-            attempts++
-            val layout = chattingSwipeLayout(activity)
+            if (ticks++ >= PRIME_TICKS) return
+            // Each attempt dispatches a synthetic DOWN/CANCEL that the list and the footer also see,
+            // so this stays sparse — and never runs while the user is touching the page, which is
+            // what made a freshly opened chat unusable for the first couple of seconds.
+            val touchedRecently =
+                SystemClock.uptimeMillis() - ChatSwipeDriver.lastRealTouchAt < TOUCH_GRACE_MS
+            val layout = if (touchedRecently) null else chattingSwipeLayout(activity)
             if (layout != null && layout.targetContentView.left == 0) {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
@@ -787,7 +792,7 @@ object PredictiveBackGestures : SwitchFeature() {
                     return
                 }
             }
-            if (attempts < PRIME_ATTEMPTS) decor.postOnAnimation { step() }
+            if (ticks < PRIME_TICKS) decor.postDelayed(::step, PRIME_STEP_MS)
         }
         decor.post(::step)
     }
@@ -1071,6 +1076,7 @@ object PredictiveBackGestures : SwitchFeature() {
             if (ChatSwipeDriver.injecting) return@hookAfter
             val event = args[0] as MotionEvent
             if (event.actionMasked != MotionEvent.ACTION_DOWN) return@hookAfter
+            ChatSwipeDriver.noteRealTouch()
             val layout = thisObject as SwipeBackLayout
             if (!isOptedIn(layout.context)) return@hookAfter
             // An edge touch inside the system gesture inset belongs to the system back gesture.

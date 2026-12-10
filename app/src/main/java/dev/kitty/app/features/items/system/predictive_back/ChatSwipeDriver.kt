@@ -114,6 +114,14 @@ private constructor(
         var injecting = false
             private set
 
+        /** When the user last touched the page for real, so priming can keep out of their way. */
+        var lastRealTouchAt = 0L
+            private set
+
+        fun noteRealTouch() {
+            lastRealTouchAt = SystemClock.uptimeMillis()
+        }
+
         private var session: WeakReference<ViewGroup>? = null
 
         /** Whether [layout] is being driven, so real touches must not reach its engine. */
