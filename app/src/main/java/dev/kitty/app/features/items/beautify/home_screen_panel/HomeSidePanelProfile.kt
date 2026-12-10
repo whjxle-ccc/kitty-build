@@ -7,6 +7,7 @@ import dev.kitty.app.features.api.core.WeDatabaseApi
 import dev.kitty.app.features.api.core.WeTextStatusApi
 import dev.kitty.app.features.api.core.models.SelfProfileField
 import dev.kitty.app.utils.WeLogger
+import dev.kitty.app.utils.fs.WeChatAvatarCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,6 +16,8 @@ data class HomeSidePanelProfile(
     val wxId: String,
     val nickname: String,
     val avatarUrl: String,
+    /** WeChat's own avatar cache file for this account, used when the URL cannot be loaded. */
+    val avatarFile: String = "",
     val status: HomeSidePanelStatusUiState,
 )
 
@@ -41,10 +44,19 @@ class HomeSidePanelProfileLoader(
         withContext(Dispatchers.IO) {
             val wxId = WeApi.selfWxId
             val nickname = WeDatabaseApi.getSelfProfileField(SelfProfileField.NAME, "").toString()
+            val (avatarUrl, avatarBigUrl) = WeDatabaseApi.getAvatarUrls(wxId)
             HomeSidePanelProfile(
                 wxId = wxId,
                 nickname = nickname,
-                avatarUrl = WeDatabaseApi.getAvatarUrl(wxId),
+                avatarUrl = avatarUrl,
+                // The CDN URL can fail on a flaky network or after a cache purge; WeChat keeps its
+                // own copy on disk, so fall back to that instead of showing the initial.
+                avatarFile =
+                    WeChatAvatarCache.candidates(wxId, avatarUrl, avatarBigUrl)
+                        .firstOrNull()
+                        ?.path
+                        ?.toString()
+                        .orEmpty(),
                 status = WeTextStatusApi.read(wxId).toUiState(),
             )
         }

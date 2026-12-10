@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import java.io.File
+import kotlinx.coroutines.delay
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Add
 import com.composables.icons.materialsymbols.outlined.Chevron_right
@@ -624,6 +626,8 @@ fun HomeSidePanelToolbarContent(
     }
 }
 
+private const val AVATAR_RETRY_MS = 20_000L
+
 @Composable
 fun HomeSidePanelProfileAvatar(
     profile: HomeSidePanelProfile,
@@ -632,17 +636,34 @@ fun HomeSidePanelProfileAvatar(
     contentDescription: String?,
     onClick: (() -> Unit)?,
 ) {
-    var imageFailed by remember(profile.avatarUrl) { mutableStateOf(false) }
-    if (profile.avatarUrl.isNotBlank() && !imageFailed) {
+    // URL → WeChat's local cache → initial, and retry the URL after a while: one failed load (a
+    // proxy hiccup, a CDN URL that expired) used to latch the initial until the URL changed.
+    var failedUrl by remember(profile.avatarUrl) { mutableStateOf(false) }
+    var failedFile by remember(profile.avatarFile) { mutableStateOf(false) }
+    if (failedUrl) {
+        LaunchedEffect(profile.avatarUrl) {
+            delay(AVATAR_RETRY_MS)
+            failedUrl = false
+        }
+    }
+    val model: Any? =
+        when {
+            profile.avatarUrl.isNotBlank() && !failedUrl -> profile.avatarUrl
+            profile.avatarFile.isNotBlank() && !failedFile -> File(profile.avatarFile)
+            else -> null
+        }
+    if (model != null) {
         AsyncImage(
-            model = profile.avatarUrl,
+            model = model,
             contentDescription = contentDescription,
             modifier =
                 Modifier.size(size)
                     .clip(CircleShape)
                     .then(onClick?.let { Modifier.clickable(onClick = it) } ?: Modifier),
             onState = { state ->
-                if (state is AsyncImagePainter.State.Error) imageFailed = true
+                if (state is AsyncImagePainter.State.Error) {
+                    if (model == profile.avatarUrl) failedUrl = true else failedFile = true
+                }
             },
         )
     } else {
