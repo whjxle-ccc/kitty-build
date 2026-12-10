@@ -19,13 +19,6 @@ import com.tencent.mm.opensdk.modelmsg.WXVideoObject
 import com.tencent.mm.opensdk.modelmsg.WXWebpageObject
 import com.tencent.mm.plugin.gif.MMWXGFJNI
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
-import dev.ujhhgtg.dexsql.meta.FieldUsingType as MetaFieldUsingType
-import dev.ujhhgtg.reflekt.reflekt
-import dev.ujhhgtg.reflekt.spec.VagueType
-import dev.ujhhgtg.reflekt.utils.Modifiers
-import dev.ujhhgtg.reflekt.utils.createInstance
-import dev.ujhhgtg.reflekt.utils.isBuiltin
-import dev.ujhhgtg.reflekt.utils.makeAccessible
 import dev.kitty.app.R
 import dev.kitty.app.dex.dsl.dexClass
 import dev.kitty.app.dex.dsl.dexClassFrom
@@ -54,6 +47,13 @@ import dev.kitty.app.utils.serialization.JsonToXmlConverter
 import dev.kitty.app.utils.serialization.XmlUtils.extractXmlAttr
 import dev.kitty.app.utils.serialization.XmlUtils.extractXmlTag
 import dev.kitty.app.utils.strings.isGroupChatWxId
+import dev.ujhhgtg.dexsql.meta.FieldUsingType as MetaFieldUsingType
+import dev.ujhhgtg.reflekt.reflekt
+import dev.ujhhgtg.reflekt.spec.VagueType
+import dev.ujhhgtg.reflekt.utils.Modifiers
+import dev.ujhhgtg.reflekt.utils.createInstance
+import dev.ujhhgtg.reflekt.utils.isBuiltin
+import dev.ujhhgtg.reflekt.utils.makeAccessible
 import java.io.ByteArrayOutputStream
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
@@ -401,6 +401,9 @@ object WeMessageApi : ApiFeature() {
             .self
     }
     private const val TAG = "WeMessageApi"
+
+    /** Placeholder appinfo version for image messages that carry a custom source app. */
+    private const val IMAGE_APPINFO_VERSION = "1"
     private const val MAX_EMOJI_DIMENSION = 1024
     private const val STICKER_SEND_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000L
 
@@ -1506,6 +1509,19 @@ object WeMessageApi : ApiFeature() {
     }
 
     fun sendImageByMd5(toUser: String, md5: String, appMsgAppId: String? = null) {
+        // An explicit argument wins; otherwise the configured source app applies while enabled.
+        val sourceAppId =
+            appMsgAppId
+                ?: AppMsgSourceOverride.appId.takeIf {
+                    AppMsgSourceOverride.enabled && it.isNotBlank()
+                }
+        val sourceAppName =
+            AppMsgSourceOverride.appName
+                .takeIf {
+                    AppMsgSourceOverride.enabled && sourceAppId == AppMsgSourceOverride.appId
+                }
+                .orEmpty()
+
         if (methodImgUploadFeatureServiceNewPathProbe.isFound) {
             val sendImageMethod = methodImgUploadFeatureServiceSendImage.method
             val paramsClass = sendImageMethod.parameterTypes[0]
@@ -1513,16 +1529,25 @@ object WeMessageApi : ApiFeature() {
                 paramsClass.reflekt().firstField { type { !it.isBuiltin } }.self.type
             val crossParams = crossParamsClass.createInstance()
 
-            if (appMsgAppId != null) {
+            if (sourceAppId != null) {
                 val appInfoClass = methodAppInfoSetAppId.method.declaringClass
                 val appInfo = appInfoClass.createInstance()
-                methodAppInfoSetAppId.method.invoke(appInfo, appMsgAppId)
+                methodAppInfoSetAppId.method.invoke(appInfo, sourceAppId)
                 crossParams
                     .reflekt()
                     .firstField {
                         type = appInfoClass
                     }
                     .set(appInfo)
+                if (sourceAppName.isNotBlank()) {
+                    // The upload-params appinfo object only exposes an appid setter here, so the
+                    // label falls back to the host's own lookup for that appid.
+                    WeLogger.w(
+                        TAG,
+                        "image appinfo: new upload path carries appid=$sourceAppId only, " +
+                            "custom appname \"$sourceAppName\" is not settable on this path",
+                    )
+                }
             }
 
             val params = paramsClass.createInstance(md5, 1, WeApi.selfWxId, toUser, crossParams)
@@ -1533,15 +1558,24 @@ object WeMessageApi : ApiFeature() {
         } else {
             val xml: String?
             val wxId = WeApi.selfWxId
-            if (appMsgAppId != null) {
+            if (sourceAppId != null) {
                 val json = JSONObject()
                 val json2 = JSONObject()
                 val json3 = JSONObject()
-                json3.put("appid", appMsgAppId)
+                json3.put("appid", sourceAppId)
+                if (sourceAppName.isNotBlank()) {
+                    json3.put("version", IMAGE_APPINFO_VERSION)
+                    json3.put("appname", sourceAppName)
+                }
                 json2.put("appinfo", json3)
                 json.put("msg", json2)
                 val converter = JsonToXmlConverter(json, emptyHashSet(), emptyHashSet())
                 xml = converter.toString()
+                WeLogger.i(
+                    TAG,
+                    "image appinfo xml: appid=$sourceAppId, " +
+                        "appname=${sourceAppName.ifBlank { "<host lookup>" }}",
+                )
             } else {
                 xml = null
             }
@@ -1815,11 +1849,15 @@ object WeMessageApi : ApiFeature() {
     }
 
     fun sendXmlAppMsg(target: String, xmlContent: String): Boolean {
-        val appId = extractXmlAttr(xmlContent, "appid")
-        val title = extractXmlTag(xmlContent, "title")
+        val effectiveXml = AppMsgSourceOverride.applyTo(xmlContent)
+        val appId = extractXmlAttr(effectiveXml, "appid")
+        val title = extractXmlTag(effectiveXml, "title")
 
-        WeLogger.d(TAG, "appmsg info: appid=$appId, title=$title")
-        return WeAppMsgApi.sendXmlAppMsg(target, title, appId, null, null, xmlContent)
+        WeLogger.d(
+            TAG,
+            "appmsg info: appid=$appId, title=$title, override=${effectiveXml !== xmlContent}",
+        )
+        return WeAppMsgApi.sendXmlAppMsg(target, title, appId, null, null, effectiveXml)
     }
 
     fun shareWebpage(
