@@ -91,7 +91,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private var autoApply by prefOption("chat_custom_source_auto_apply", true)
 
     /** Rewrite an outgoing sticker row into an appmsg shell so it can carry a tail. */
-    private var stickerShell by prefOption("chat_custom_source_sticker_shell", true)
+    private var stickerShell by prefOption("chat_custom_source_sticker_shell", false)
 
     /** Debug switch: install one logging hook per emoji-service candidate method. */
     private var probeMethods by prefOption("chat_custom_source_probe", false)
