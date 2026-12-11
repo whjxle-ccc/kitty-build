@@ -42,6 +42,7 @@ import dev.kitty.app.ui.utils.ExtensionIcon
 import dev.kitty.app.ui.utils.ListItem
 import dev.kitty.app.ui.utils.showComposeDialog
 import dev.kitty.app.utils.HookParam
+import dev.kitty.app.utils.reflection.BString
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.android.showToastSuspend
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +73,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     /** appmsg content type of a sticker. */
     private const val APPMSG_TYPE_STICKER = 8
+
+    private const val MAX_PROBES = 40
 
     private val APP_ID_PATTERN = Regex("""^w[wx][0-9a-fA-F]{16}$""")
 
@@ -125,6 +128,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         }
         WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
         WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
+        probeEmojiMethods()
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
         }
@@ -180,6 +184,25 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val crossParams = args.getOrNull(4) ?: return
         attachAppInfo(crossParams, id)
         WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
+    }
+
+    /**
+     * The emoji service exposes many overloads and the panel picks one we have not identified yet.
+     * Hook every candidate that takes a target as its first argument, so one sticker send in the
+     * log names the real method instead of another round of guessing.
+     */
+    private fun probeEmojiMethods() {
+        val manager = WeServiceApi.emojiMgrImpl
+        var installed = 0
+        manager.javaClass.declaredMethods.forEach { method ->
+            if (installed >= MAX_PROBES) return@forEach
+            val first = method.parameterTypes.firstOrNull() ?: return@forEach
+            if (first != BString::class.java && first != String::class.java) return@forEach
+            method.isAccessible = true
+            method.hookBefore { WeLogger.i(TAG, "emoji probe hit: ${method.name}/${method.parameterCount}") }
+            installed++
+        }
+        WeLogger.i(TAG, "emoji probes installed: $installed")
     }
 
     /**
