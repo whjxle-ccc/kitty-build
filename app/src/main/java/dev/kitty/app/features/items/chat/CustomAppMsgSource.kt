@@ -240,12 +240,19 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     }
 
     private fun HookParam.tagHostAppMsg() {
+        val existing = args[1] as? String
+        val existingTitle = args[2] as? String
+        // Logged before any decision so a sticker send that already carries an appid is visible
+        // instead of silently skipped.
+        WeLogger.i(
+            TAG,
+            "host appmsg send: appId=${existing ?: "<null>"}, " +
+                "title=${existingTitle ?: "<null>"}, enabled=${AppMsgSourceOverride.enabled}",
+        )
         if (!AppMsgSourceOverride.enabled) return
 
-        // Only tag sends that carry no source app of their own: stickers go out with an empty
-        // appid/title, while links, mini programs and shared cards already name their app and
-        // must keep it.
-        val existing = args[1] as? String
+        // Only tag sends that carry no source app of their own: links, mini programs and shared
+        // cards already name their app and must keep it.
         if (!existing.isNullOrBlank()) return
 
         val id = AppMsgSourceOverride.appId
