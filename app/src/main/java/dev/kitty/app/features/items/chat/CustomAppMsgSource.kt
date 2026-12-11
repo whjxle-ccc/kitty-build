@@ -253,57 +253,61 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                     }
                 WeLogger.i(TAG, "emojiinfo candidates: ${methods.size}")
 
-                // Only the boolean and self-returning shapes can be a send; everything else is a
-                // decoder or a lookup and just adds noise.
-                val interesting =
-                    methods.filter {
-                        val d = it.descriptor
-                        d.endsWith(")Z") || d.endsWith(")Lcom/tencent/mm/storage/emotion/EmojiInfo;")
-                    }
-                interesting.forEach { info ->
+                // The host's emoji manager is the class that owns the send; other classes with the
+                // same signature only decode or render. Log its field layout once so the md5 can be
+                // read with the right accessor.
+                var fieldsDumped = false
+                methods.filter { info ->
                     val owner =
                         info.descriptor
                             .removePrefix("L")
                             .substringBefore(';')
                             .replace('/', '.')
-                    val sameAsManager = owner == managerClass
-                    WeLogger.i(
-                        TAG,
-                        "candidate: ${info.descriptor} owner=$owner isEmojiMgr=$sameAsManager",
-                    )
-                    runCatching {
-                            val method = info.asMethod
-                            method.isAccessible = true
-                            if (method.parameterCount >= 1) {
+                    owner == managerClass
+                }
+                    .forEach { info ->
+                        WeLogger.i(TAG, "manager candidate: ${info.descriptor}")
+                        runCatching {
+                                val method = info.asMethod
+                                method.isAccessible = true
                                 method.hookBefore {
                                     val emoji = args.firstOrNull()
-                                    val md5 =
-                                        runCatching {
-                                                emoji
-                                                    ?.reflekt()
-                                                    ?.firstFieldOrNull { name = "field_md5" }
-                                                    ?.get() as? String
-                                            }
-                                            .getOrNull()
+                                    if (!fieldsDumped) {
+                                        fieldsDumped = true
+                                        val fields =
+                                            runCatching {
+                                                    emoji?.javaClass?.declaredFields
+                                                        ?.take(16)
+                                                        ?.joinToString(", ") { f ->
+                                                            f.isAccessible = true
+                                                            f.name + "=" + runCatching { f.get(emoji) }
+                                                                .getOrNull()
+                                                                .toString()
+                                                                .take(24)
+                                                        }
+                                                }
+                                                .getOrNull()
+                                        WeLogger.i(TAG, "emoji fields: $fields")
+                                    }
                                     val frames =
                                         Throwable()
                                             .stackTrace
                                             .asSequence()
                                             .filter { it.className.startsWith("com.tencent.mm") }
-                                            .take(6)
+                                            .take(8)
                                             .joinToString(" < ") {
                                                 it.className.substringAfterLast('.') + "." + it.methodName
                                             }
                                     WeLogger.i(
                                         TAG,
-                                        "send candidate hit: ${info.descriptor} md5=$md5 " +
-                                            "stack=$frames",
+                                        "manager hit: ${info.descriptor} stack=$frames",
                                     )
                                 }
                             }
-                        }
-                        .onFailure { WeLogger.w(TAG, "candidate hook skipped: ${info.descriptor}") }
-                }
+                            .onFailure {
+                                WeLogger.w(TAG, "manager hook skipped: ${info.descriptor}")
+                            }
+                    }
             } finally {
                 session.close()
             }
