@@ -539,6 +539,12 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    /** Host send scene class, exposed so a probe can enumerate every constructor overload. */
+    val netSceneSendMsgClass get() = classNetSceneSendMsg.clazz
+
+    /** Host message storage class, for enumerating every MsgInfo-taking method. */
+    val msgInfoStorageClass get() = classMsgInfoStorage.clazz
+
     /** `MsgInfoStorage` insert path, hit for every message the host stores (sent or received). */
     val msgInfoInsertTarget get() = methodMsgInfoStorageInsertMessage
 

@@ -139,11 +139,11 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
         // Probes stay behind a debug preference: while enabled they flood the run log.
         if (probeMethods) {
-            WeLogger.i(TAG, "probes enabled; static dex search runs in the background")
+            WeLogger.i(TAG, "probes enabled; enumeration runs in the background")
             Thread {
                     runCatching {
                             probeEmojiInfoMethods()
-                            probeEmojiMethods()
+                            probeSendScenes()
                         }
                         .onFailure { WeLogger.e(TAG, "probe failed", it) }
                 }
@@ -258,6 +258,73 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             .getOrNull()
 
     private fun msgInfoClassName(): String = WeMessageApi.classMsgInfo.clazz.name
+
+    /**
+     * Brute-force enumeration for the send path: every constructor of the host send scene and every
+     * storage method that takes a `MsgInfo`. One sticker send then names the real entry.
+     */
+    private fun probeSendScenes() {
+        val msgInfo = msgInfoClassName()
+
+        var ctors = 0
+        WeMessageApi.netSceneSendMsgClass.declaredConstructors.forEach { ctor ->
+            ctor.isAccessible = true
+            val shape = ctor.parameterTypes.joinToString(",") { it.simpleName }
+            runCatching {
+                    ctor.hookBefore {
+                        ctors++
+                        val content = args.firstOrNull { it is String } as? String
+                        if (ctors <= MAX_PROBES) {
+                            WeLogger.i(
+                                TAG,
+                                "send scene ctor($shape): content=${content?.take(70)}",
+                            )
+                        }
+                    }
+                }
+                .onFailure { WeLogger.w(TAG, "ctor hook skipped: $shape") }
+        }
+
+        var storageHooks = 0
+        WeMessageApi.msgInfoStorageClass.declaredMethods
+            .filter { method -> method.parameterTypes.any { it.name == msgInfo } }
+            .forEach { method ->
+                method.isAccessible = true
+                runCatching {
+                        method.hookBefore {
+                            storageHooks++
+                            if (storageHooks <= MAX_PROBES) {
+                                val info = args.firstOrNull { it?.javaClass?.name == msgInfo }
+                                val type =
+                                    runCatching {
+                                            info?.reflekt()
+                                                ?.firstFieldOrNull { name = "field_type" }
+                                                ?.get() as? Int
+                                        }
+                                        .getOrNull()
+                                val content =
+                                    runCatching {
+                                            info?.reflekt()
+                                                ?.firstFieldOrNull { name = "field_content" }
+                                                ?.get() as? String
+                                        }
+                                        .getOrNull()
+                                WeLogger.i(
+                                    TAG,
+                                    "storage ${method.name}/${method.parameterCount}: " +
+                                        "type=$type content=${content?.take(50)}",
+                                )
+                            }
+                        }
+                    }
+                    .onFailure { WeLogger.w(TAG, "storage hook skipped: ${method.name}") }
+            }
+        WeLogger.i(
+            TAG,
+            "enumeration installed: ctors=${WeMessageApi.netSceneSendMsgClass.declaredConstructors.size}, " +
+                "storage=${WeMessageApi.msgInfoStorageClass.declaredMethods.count { m -> m.parameterTypes.any { it.name == msgInfo } }}",
+        )
+    }
 
     /**
      * Static search: every 1-3 argument method in the emoji plugin that takes an `EmojiInfo`.
