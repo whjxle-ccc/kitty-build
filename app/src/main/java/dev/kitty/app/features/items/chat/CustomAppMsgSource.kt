@@ -90,6 +90,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     /** Rewrite a sticker send (type 47 / 1048625) into an appmsg type 8 shell so it can carry a tail. */
     private var stickerShell by prefOption("chat_custom_source_sticker_shell", true)
 
+    /** Debug switch: install one logging hook per emoji-service candidate method. */
+    private var probeMethods by prefOption("chat_custom_source_probe", false)
+
     private var hostHooked = false
 
     override fun onEnable() {
@@ -131,7 +134,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         }
         WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
         WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
-        probeEmojiMethods()
+        // Probes stay behind a debug preference: while enabled they flood the run log.
+        if (probeMethods) probeEmojiMethods()
         WeMessageApi.msgInfoInsertTarget.hookBefore { logInsertedMessage() }
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
