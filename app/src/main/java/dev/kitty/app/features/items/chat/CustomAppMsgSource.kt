@@ -150,6 +150,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 .start()
         }
         WeMessageApi.msgInfoInsertTarget.hookBefore { tagInsertedMessage() }
+        installStorageRewrite()
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
         }
@@ -194,6 +195,42 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val crossParams = args.getOrNull(4) ?: return
         attachAppInfo(crossParams, id)
         WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
+    }
+
+    /**
+     * Sticker rows are created here and only here, so the rewrite has to be installed for every
+     * session rather than inside the diagnostic enumeration.
+     */
+    private fun installStorageRewrite() {
+        val msgInfo = msgInfoClassName()
+        WeMessageApi.msgInfoStorageClass.declaredMethods
+            .filter { method -> method.parameterTypes.any { it.name == msgInfo } }
+            .forEach { method ->
+                method.isAccessible = true
+                runCatching {
+                        method.hookBefore {
+                            if (!AppMsgSourceOverride.enabled || !stickerShell) return@hookBefore
+                            val info = args.firstOrNull { it != null } ?: return@hookBefore
+                            val type = fieldValue(info, "field_type") as? Int
+                            if (type !in STICKER_TYPES) return@hookBefore
+                            val isSend = fieldValue(info, "field_isSend") as? Int
+                            if (isSend != null && isSend == 0) return@hookBefore
+                            val content = fieldValue(info, "field_content") as? String ?: return@hookBefore
+                            val md5 = AppMsgSourceOverride.stickerMd5(content) ?: return@hookBefore
+                            val rewritten =
+                                AppMsgSourceOverride.buildStickerShell(md5, appId, appName)
+                            if (setFieldValue(info, "field_content", rewritten) &&
+                                setFieldValue(info, "field_type", APPMSG_TYPE)
+                            ) {
+                                WeLogger.i(TAG, "storage row rewritten: md5=$md5")
+                            } else {
+                                WeLogger.w(TAG, "storage rewrite failed: md5=$md5")
+                            }
+                        }
+                    }
+                    .onFailure { WeLogger.w(TAG, "storage hook skipped: ${method.name}") }
+            }
+        WeLogger.i(TAG, "storage rewrite installed")
     }
 
     /**
