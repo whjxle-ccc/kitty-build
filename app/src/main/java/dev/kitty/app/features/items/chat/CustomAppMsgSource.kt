@@ -149,7 +149,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 }
                 .start()
         }
-        WeMessageApi.msgInfoInsertTarget.hookBefore { logInsertedMessage() }
+        WeMessageApi.msgInfoInsertTarget.hookBefore { tagInsertedMessage() }
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
         }
@@ -208,26 +208,54 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     }
 
     /**
-     * Trail for messages the host stores itself. Sticker sends leave no trace on any send API we
-     * hook, so this row is the only place that proves what was stored and which code path did it.
+     * The host stores every message before it goes out, so the stored row is the last place that
+     * still has both the content and the type of a sticker send. Rewriting there is the only way
+     * left to give a plain sticker an appmsg body; the switch exists because a wrong rewrite means
+     * the sticker never reaches the network at all.
      */
-    private fun HookParam.logInsertedMessage() {
-        val info = args.firstOrNull { it != null && it.javaClass.name == msgInfoClassName() } ?: return
-        val type =
-            runCatching { info.reflekt().firstFieldOrNull { name = "field_type" }?.get() as? Int }
-                .getOrNull()
-        val content =
-            runCatching { info.reflekt().firstFieldOrNull { name = "field_content" }?.get() as? String }
-                .getOrNull()
+    private fun HookParam.tagInsertedMessage() {
+        val info = args.firstOrNull { it != null && it.javaClass.name == msgInfoClassName() }
+        if (info == null) {
+            WeLogger.d(TAG, "insert args: " + args.joinToString(",") { it?.javaClass?.simpleName ?: "null" })
+            return
+        }
+
+        val typeField = runCatching { info.reflekt().firstFieldOrNull { name = "field_type" } }.getOrNull()
+        val type = typeField?.get() as? Int
+        val contentField =
+            runCatching { info.reflekt().firstFieldOrNull { name = "field_content" } }.getOrNull()
+        val content = contentField?.get() as? String
+
+        if (type in STICKER_TYPES) {
+            WeLogger.i(
+                TAG,
+                "inserted sticker row: type=$type, content=${content?.take(60)}, " +
+                    "shell=$stickerShell, enabled=${AppMsgSourceOverride.enabled}",
+            )
+        }
+
         if (type !in STICKER_TYPES) return
-        val caller =
-            Throwable()
-                .stackTrace
-                .asSequence()
-                .map { it.className }
-                .firstOrNull { it.startsWith("com.tencent.mm") && !it.contains("Storage") }
-        WeLogger.i(TAG, "inserted sticker row: type=$type, caller=$caller, content=${content?.take(60)}")
+        if (!stickerShell || !AppMsgSourceOverride.enabled) return
+        val md5 = AppMsgSourceOverride.stickerMd5(content.orEmpty()) ?: msgInfoStickerMd5(info)
+        if (md5 == null) {
+            WeLogger.w(TAG, "sticker rewrite skipped: no md5 on the row")
+            return
+        }
+
+        contentField?.set(
+            AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
+        )
+        typeField?.set(APPMSG_TYPE)
+        WeLogger.i(TAG, "sticker row rewritten to appmsg shell: md5=$md5")
     }
+
+    private fun msgInfoStickerMd5(info: Any): String? =
+        runCatching {
+                val content =
+                    info.reflekt().firstFieldOrNull { name = "field_content" }?.get() as? String
+                AppMsgSourceOverride.stickerMd5(content.orEmpty())
+            }
+            .getOrNull()
 
     private fun msgInfoClassName(): String = WeMessageApi.classMsgInfo.clazz.name
 
