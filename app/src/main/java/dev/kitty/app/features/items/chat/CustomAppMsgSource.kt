@@ -104,7 +104,39 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
         WeAppMsgApi.appMsgSendTarget.hookBefore { tagHostAppMsg() }
         WeMessageApi.imageUploadSendTarget.hookBefore { tagHostImage() }
+        WeMessageApi.netSceneSendMsgTarget.hookBefore { tagNetSceneSendMsg() }
+        WeMessageApi.imageUploadSceneTarget.hookBefore { tagImageScene() }
         WeLogger.i(TAG, "host send hooks installed")
+    }
+
+    /**
+     * Every plain send funnels through `NetSceneSendMsg(toUser, content, …)`; the content is the
+     * outgoing `<msg>` document, which is the only place an `<appinfo>` block can be added to a
+     * message that never had one (stickers sent from the panel carry no app info at all).
+     */
+    private fun HookParam.tagNetSceneSendMsg() {
+        val content = args[1] as? String ?: return
+        if (!content.startsWith("<msg")) return
+        WeLogger.i(TAG, "send msg ctor: ${content.take(160)}")
+        if (!AppMsgSourceOverride.enabled) return
+
+        val patched = AppMsgSourceOverride.rewrite(content, appId, appName)
+        if (patched == content) return
+        args[1] = patched
+        WeLogger.i(
+            TAG,
+            "tagged send msg ctor: appId=${appId.ifBlank { "<unchanged>" }}, appName=$appName",
+        )
+    }
+
+    /** Legacy upload scene carries the appinfo document as the 8th constructor argument. */
+    private fun HookParam.tagImageScene() {
+        if (!AppMsgSourceOverride.enabled) return
+        val id = appId
+        if (id.isBlank()) return
+        val current = args.getOrNull(7) as? String
+        WeLogger.i(TAG, "image upload ctor: appinfo=${current?.take(80) ?: "<null>"}")
+        args[7] = AppMsgSourceOverride.rewrite(current.orEmpty(), id, appName)
     }
 
     private fun HookParam.tagHostAppMsg() {

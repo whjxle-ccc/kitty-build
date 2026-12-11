@@ -539,6 +539,12 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    /** `NetSceneSendMsg(toUser, content, type, flag, obj[, msgSource])`: every plain send funnel. */
+    val netSceneSendMsgTarget get() = ctorNetSceneSendMsg
+
+    /** Legacy image upload scene: the appinfo document is the 8th constructor argument. */
+    val imageUploadSceneTarget get() = ctorNetSceneUploadMsgImg
+
     /** Host image upload entry, exposed so a feature can attach an appinfo block. */
     val imageUploadSendTarget get() = methodImgUploadFeatureServiceSendImage
 
