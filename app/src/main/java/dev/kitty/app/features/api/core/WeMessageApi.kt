@@ -539,6 +539,9 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    /** `MsgInfoStorage` insert path, hit for every message the host stores (sent or received). */
+    val msgInfoInsertTarget get() = methodMsgInfoStorageInsertMessage
+
     /** Host image send entry (`MsgImgSyncSendFSC` static dispatcher). */
     val imageSendEntryTarget get() = methodImageSendEntry
 

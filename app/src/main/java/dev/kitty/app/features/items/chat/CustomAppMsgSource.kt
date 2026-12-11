@@ -76,6 +76,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     private const val MAX_PROBES = 40
 
+    /** Message types that carry a sticker: plain sticker and the sogou variant. */
+    private val STICKER_TYPES = setOf(47, 1048625)
+
     private val APP_ID_PATTERN = Regex("""^w[wx][0-9a-fA-F]{16}$""")
 
     private var appId by prefOption("chat_custom_source_app_id", "")
@@ -129,6 +132,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
         WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
         probeEmojiMethods()
+        WeMessageApi.msgInfoInsertTarget.hookBefore { logInsertedMessage() }
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
         }
@@ -185,6 +189,30 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         attachAppInfo(crossParams, id)
         WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
     }
+
+    /**
+     * Trail for messages the host stores itself. Sticker sends leave no trace on any send API we
+     * hook, so this row is the only place that proves what was stored and which code path did it.
+     */
+    private fun HookParam.logInsertedMessage() {
+        val info = args.firstOrNull { it != null && it.javaClass.name == msgInfoClassName() } ?: return
+        val type =
+            runCatching { info.reflekt().firstFieldOrNull { name = "field_type" }?.get() as? Int }
+                .getOrNull()
+        val content =
+            runCatching { info.reflekt().firstFieldOrNull { name = "field_content" }?.get() as? String }
+                .getOrNull()
+        if (type !in STICKER_TYPES) return
+        val caller =
+            Throwable()
+                .stackTrace
+                .asSequence()
+                .map { it.className }
+                .firstOrNull { it.startsWith("com.tencent.mm") && !it.contains("Storage") }
+        WeLogger.i(TAG, "inserted sticker row: type=$type, caller=$caller, content=${content?.take(60)}")
+    }
+
+    private fun msgInfoClassName(): String = WeMessageApi.classMsgInfo.clazz.name
 
     /**
      * The emoji service exposes many overloads and the panel picks one we have not identified yet.
