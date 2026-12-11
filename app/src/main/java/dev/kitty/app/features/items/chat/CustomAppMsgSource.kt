@@ -91,7 +91,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private var autoApply by prefOption("chat_custom_source_auto_apply", true)
 
     /** Rewrite an outgoing sticker row into an appmsg shell so it can carry a tail. */
-    private var stickerShell by prefOption("chat_custom_source_sticker_shell", false)
+    private var stickerShell by prefOption("chat_custom_source_sticker_shell_v2", false)
 
     /** Debug switch: install one logging hook per emoji-service candidate method. */
     private var probeMethods by prefOption("chat_custom_source_probe", false)
@@ -217,8 +217,21 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             if (isSend != null && isSend == 0) return@hookBefore
                             val content = fieldValue(info, "field_content") as? String ?: return@hookBefore
                             val md5 = AppMsgSourceOverride.stickerMd5(content) ?: return@hookBefore
+                            val doc = StickerDocCache.find(md5)
+                            if (doc == null) {
+                                // Without the server-issued document the shell renders as a card,
+                                // so keep the native sticker instead of breaking the send.
+                                WeLogger.i(TAG, "sticker send kept native: no cached cdn doc for $md5")
+                                return@hookBefore
+                            }
                             val rewritten =
-                                AppMsgSourceOverride.buildStickerShell(md5, appId, appName)
+                                AppMsgSourceOverride.buildStickerShell(
+                                    md5,
+                                    appId,
+                                    appName,
+                                    doc.first,
+                                    doc.second,
+                                )
                             if (setFieldValue(info, "field_content", rewritten) &&
                                 setFieldValue(info, "field_type", APPMSG_TYPE)
                             ) {
@@ -340,6 +353,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                                         "arg=${info.javaClass.simpleName} type=$type " +
                                         "content=${content?.take(40)}",
                                 )
+                            }
+                            if (type == APPMSG_TYPE) {
+                                val xml = content.orEmpty()
+                                if (xml.contains("<emojiinfo>")) {
+                                    StickerDocCache.remember(xml)
+                                }
+                                return@hookBefore
                             }
                             if (type !in STICKER_TYPES) return@hookBefore
                             if (!stickerShell || !AppMsgSourceOverride.enabled) return@hookBefore
