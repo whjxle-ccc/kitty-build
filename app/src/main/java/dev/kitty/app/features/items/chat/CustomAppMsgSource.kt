@@ -108,12 +108,28 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         if (hostHooked) return
         hostHooked = true
 
+        // Every optional target is probed first: holding a delegate that this host does not have
+        // throws at hook time, and one throw used to abort the rest of the registrations.
         WeAppMsgApi.appMsgSendTarget.hookBefore { tagHostAppMsg() }
-        WeMessageApi.imageUploadSendTarget.hookBefore { tagHostImage() }
-        WeMessageApi.netSceneSendMsgTarget.hookBefore { tagNetSceneSendMsg() }
-        WeMessageApi.imageUploadSceneTarget.hookBefore { tagImageScene() }
+        if (WeMessageApi.imageUploadSendTarget.isFound) {
+            WeMessageApi.imageUploadSendTarget.hookBefore { tagHostImage() }
+        }
+        if (WeMessageApi.netSceneSendMsgTarget.isFound) {
+            WeMessageApi.netSceneSendMsgTarget.hookBefore { tagNetSceneSendMsg() }
+        }
+        if (WeMessageApi.imageUploadSceneTarget.isFound) {
+            WeMessageApi.imageUploadSceneTarget.hookBefore { tagImageScene() }
+        }
         WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
-        WeLogger.i(TAG, "host send hooks installed")
+        if (WeMessageApi.imageSendEntryTarget.isFound) {
+            WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
+        }
+        WeLogger.i(
+            TAG,
+            "host send hooks installed: uploadPath=${WeMessageApi.imageUploadSendTarget.isFound}, " +
+                "sendMsg=${WeMessageApi.netSceneSendMsgTarget.isFound}, " +
+                "uploadScene=${WeMessageApi.imageUploadSceneTarget.isFound}",
+        )
     }
 
     /**
@@ -160,6 +176,50 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val crossParams = args.getOrNull(4) ?: return
         attachAppInfo(crossParams, id)
         WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
+    }
+
+    /** Diagnostic for the host image dispatcher: logs the argument shape once per send. */
+    private fun HookParam.tagImageSendEntry() {
+        val shape = args.joinToString(", ") { it?.javaClass?.name ?: "null" }
+        WeLogger.i(TAG, "image send entry: args=[$shape]")
+        if (!AppMsgSourceOverride.enabled) return
+        val id = AppMsgSourceOverride.appId
+        if (id.isBlank()) return
+        args.forEachIndexed { index, argument ->
+            if (argument == null) return@forEachIndexed
+            if (attachAppInfoDeep(argument, id, 2)) {
+                WeLogger.i(TAG, "tagged image send entry: arg[$index] appId=$id")
+            }
+        }
+    }
+
+    /** Depth-limited search for a crossParams-like object carrying the appinfo field. */
+    private fun attachAppInfoDeep(root: Any, id: String, depth: Int): Boolean {
+        val appInfoClass = WeMessageApi.appInfoSetAppIdTarget.method.declaringClass
+        val direct =
+            runCatching { root.reflekt().firstFieldOrNull { type = appInfoClass } }.getOrNull()
+        if (direct != null) {
+            attachAppInfo(root, id)
+            return true
+        }
+        if (depth == 0) return false
+        val nested =
+            runCatching {
+                    root.javaClass.declaredFields
+                        .asSequence()
+                        .filterNot { it.type.isPrimitive }
+                        .filter { it.name.startsWith("field_") || it.name.startsWith("m") }
+                        .mapNotNull { field ->
+                            runCatching {
+                                    field.isAccessible = true
+                                    field.get(root)?.takeIf { it.javaClass.name.contains("Params") }
+                                }
+                                .getOrNull()
+                        }
+                        .toList()
+                }
+                .getOrDefault(emptyList())
+        return nested.any { attachAppInfoDeep(it, id, depth - 1) }
     }
 
     private fun attachAppInfo(crossParams: Any, id: String) {
@@ -425,14 +485,17 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 if (md5 == null) {
                     WeLogger.w(TAG, "resend: message has no sticker md5 and no appmsg body")
                     false
-                } else {
-                    // A sticker row carries no appmsg, so replaying it through the emoji service can
-                    // never show a tail. Send the appmsg shell instead, with its md5 filled in.
+                } else if (stickerShell) {
+                    // A sticker row carries no appmsg, so the emoji service can never show a tail.
+                    // The shell needs the sticker's CDN document to render, so it stays opt-in.
                     WeLogger.i(TAG, "resend sticker as appmsg shell: md5=$md5")
                     WeMessageApi.sendXmlAppMsg(
                         target,
                         AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
                     )
+                } else {
+                    WeLogger.i(TAG, "resend sticker via emoji service (no tail): md5=$md5")
+                    WeMessageApi.sendEmojiByMd5(target, md5)
                 }
             }
         }

@@ -539,6 +539,9 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    /** Host image send entry (`MsgImgSyncSendFSC` static dispatcher). */
+    val imageSendEntryTarget get() = methodImageSendEntry
+
     /**
      * `(path, scene, selfWxId, toUser, crossParams)` constructor of the image send task. The host UI
      * and [sendImage] share this class, so it is the one image entry every send path passes.
