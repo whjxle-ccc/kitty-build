@@ -69,8 +69,11 @@ object AppMsgSourceOverride {
     /** True when [content] is a sticker document (`<msg><emoji …>`). */
     fun isStickerContent(content: String): Boolean = EMOJI_CONTENT.containsMatchIn(content)
 
-    fun stickerMd5(content: String): String? =
-        EMOJI_MD5.find(content)?.groupValues?.get(1)?.takeIf { it.length == 32 }
+    fun stickerMd5(content: String): String? {
+        EMOJI_MD5.find(content)?.groupValues?.get(1)?.takeIf { it.length == 32 }?.let { return it }
+        // Stored sticker rows are not XML: `talker:timestamp:flag:md5::mode`.
+        return COMPACT_MD5.find(content)?.groupValues?.get(1)
+    }
 
     private fun replaceAppId(xml: String, appId: String): String {
         val value = escape(appId)
@@ -124,4 +127,5 @@ object AppMsgSourceOverride {
     private val MESSAGE_CLOSE = Regex("""</msg>""")
     private val EMOJI_CONTENT = Regex("""<emoji\b[^>]*>""")
     private val EMOJI_MD5 = Regex("""\bmd5="([0-9a-fA-F]{32})"""")
+    private val COMPACT_MD5 = Regex("""(?:^|:)([0-9a-fA-F]{32})(?::|$)""")
 }

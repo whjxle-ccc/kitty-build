@@ -331,6 +331,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             }
                             if (type !in STICKER_TYPES) return@hookBefore
                             if (!stickerShell || !AppMsgSourceOverride.enabled) return@hookBefore
+                            val isSend = fieldValue(info, "field_isSend") as? Int
+                            if (isSend != null && isSend == 0) return@hookBefore
                             val md5 = AppMsgSourceOverride.stickerMd5(content.orEmpty())
                             if (md5 == null) {
                                 WeLogger.w(TAG, "storage rewrite skipped: no md5")
