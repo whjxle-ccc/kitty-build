@@ -812,6 +812,8 @@
     <string name="chat_custom_source_auto_apply">Apply to every appmsg Kitty sends</string>
     <string name="chat_custom_source_auto_apply_summary">Also rewrites replayed links, mini programs and shared cards</string>
     <string name="chat_custom_source_presets">Pick a known app</string>
+    <string name="chat_custom_source_sticker_shell">Rewrite stickers as appmsg</string>
+    <string name="chat_custom_source_sticker_shell_summary">Stickers carry no source app by default; this rebuilds them as an appmsg so the tail can show</string>
     <string name="chat_custom_source_preset_title">Known apps</string>
     <string name="chat_custom_source_search">Search name or appid</string>
     <string name="chat_custom_source_resend">Resend with custom source</string>

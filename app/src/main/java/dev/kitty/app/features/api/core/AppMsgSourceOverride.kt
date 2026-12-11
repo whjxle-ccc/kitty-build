@@ -36,6 +36,36 @@ object AppMsgSourceOverride {
         return result
     }
 
+    /**
+     * Sticker shells. A sticker send is `<msg><emoji md5="…"/></msg>`: type 47 (or 1048625 for the
+     * sogou variant), which carries no appmsg and therefore no source line at all. Rendering one
+     * requires the appmsg shape, so the shell below is the whole document with the sticker's md5
+     * filled in; the host then stores it as a normal appmsg type 8.
+     */
+    fun buildStickerShell(md5: String, appId: String, appName: String): String {
+        val id = if (appId.isBlank()) "" else " appid=\"${escape(appId)}\"" 
+        val info =
+            if (appId.isBlank() && appName.isBlank()) {
+                ""
+            } else {
+                "<appinfo><version>$DEFAULT_APP_VERSION</version>" +
+                    (if (appName.isBlank()) "" else "<appname>${escape(appName)}</appname>") +
+                    "</appinfo>"
+            }
+        val title = if (appName.isBlank()) "" else "<title>${escape(appName)}</title>"
+        return "<msg>" +
+            "<appmsg$id sdkver=\"0\">$title<type>8</type>" +
+            "<appattach><totallen>0</totallen><emoticonmd5>$md5</emoticonmd5>" +
+            "<fileext>pic</fileext><attachid>0:0:$md5</attachid><aeskey></aeskey></appattach>" +
+            "</appmsg>$info</msg>"
+    }
+
+    /** True when [content] is a sticker document (`<msg><emoji …>`). */
+    fun isStickerContent(content: String): Boolean = EMOJI_CONTENT.containsMatchIn(content)
+
+    fun stickerMd5(content: String): String? =
+        EMOJI_MD5.find(content)?.groupValues?.get(1)?.takeIf { it.length == 32 }
+
     private fun replaceAppId(xml: String, appId: String): String {
         val value = escape(appId)
         APPID_ATTR.find(xml)?.let {
@@ -86,4 +116,6 @@ object AppMsgSourceOverride {
     private val APPINFO_BLOCK = Regex("""<appinfo>.*?</appinfo>""", RegexOption.DOT_MATCHES_ALL)
     private val APPNAME_TAG = Regex("""<appname>.*?</appname>""", RegexOption.DOT_MATCHES_ALL)
     private val MESSAGE_CLOSE = Regex("""</msg>""")
+    private val EMOJI_CONTENT = Regex("""<emoji\b[^>]*>""")
+    private val EMOJI_MD5 = Regex("""\bmd5="([0-9a-fA-F]{32})"""")
 }

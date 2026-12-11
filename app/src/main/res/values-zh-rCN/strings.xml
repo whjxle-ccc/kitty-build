@@ -776,6 +776,8 @@
     <string name="chat_custom_source_auto_apply">套用到 Kitty 发送的所有 appmsg</string>
     <string name="chat_custom_source_auto_apply_summary">复读的链接、小程序、分享卡片也会被改写</string>
     <string name="chat_custom_source_presets">从已知应用里挑</string>
+    <string name="chat_custom_source_sticker_shell">把表情改写成 appmsg 发送</string>
+    <string name="chat_custom_source_sticker_shell_summary">表情本身不带来源，改写后才能显示尾巴</string>
     <string name="chat_custom_source_preset_title">已知应用</string>
     <string name="chat_custom_source_search">搜索名称或 appid</string>
     <string name="chat_custom_source_resend">以自定义来源重发</string>

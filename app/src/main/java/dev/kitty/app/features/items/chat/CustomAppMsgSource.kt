@@ -67,6 +67,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     private const val MENU_ID = 777009
 
+    /** Message type of an appmsg row. */
+    private const val APPMSG_TYPE = 49
+
     private val APP_ID_PATTERN = Regex("""^w[wx][0-9a-fA-F]{16}$""")
 
     private var appId by prefOption("chat_custom_source_app_id", "")
@@ -74,6 +77,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private var appName by prefOption("chat_custom_source_app_name", "")
 
     private var autoApply by prefOption("chat_custom_source_auto_apply", true)
+
+    /** Rewrite a sticker send (type 47 / 1048625) into an appmsg type 8 shell so it can carry a tail. */
+    private var stickerShell by prefOption("chat_custom_source_sticker_shell", true)
 
     private var hostHooked = false
 
@@ -120,6 +126,17 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         if (!content.startsWith("<msg")) return
         WeLogger.i(TAG, "send msg ctor: ${content.take(160)}")
         if (!AppMsgSourceOverride.enabled) return
+
+        if (stickerShell && AppMsgSourceOverride.isStickerContent(content)) {
+            val md5 = AppMsgSourceOverride.stickerMd5(content)
+            if (md5 != null) {
+                args[1] = AppMsgSourceOverride.buildStickerShell(md5, appId, appName)
+                // 49 = appmsg: the shell is only meaningful once the row is stored as one.
+                if (args.size > 2) args[2] = APPMSG_TYPE
+                WeLogger.i(TAG, "sticker send rewritten to appmsg shell: md5=$md5")
+                return
+            }
+        }
 
         val patched = AppMsgSourceOverride.rewrite(content, appId, appName)
         if (patched == content) return
@@ -199,6 +216,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             var appIdInput by remember { mutableStateOf(appId) }
             var appNameInput by remember { mutableStateOf(appName) }
             var autoApplyInput by remember { mutableStateOf(autoApply) }
+            var stickerShellInput by remember { mutableStateOf(stickerShell) }
 
             AlertDialogContent(
                 title = { Text(stringResource(R.string.chat_custom_source_title)) },
@@ -241,6 +259,15 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             onCheckedChange = { autoApplyInput = it },
                         )
 
+                        SwitchWidget(
+                            iconPlaceholder = false,
+                            title = stringResource(R.string.chat_custom_source_sticker_shell),
+                            description =
+                                stringResource(R.string.chat_custom_source_sticker_shell_summary),
+                            checked = stickerShellInput,
+                            onCheckedChange = { stickerShellInput = it },
+                        )
+
                         Button(
                             onClick = {
                                 showPresetPicker(context) { preset ->
@@ -262,12 +289,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             appId = appIdInput.trim()
                             appName = appNameInput.trim()
                             autoApply = autoApplyInput
+                            stickerShell = stickerShellInput
                             pushOverride()
                             WeLogger.i(
                                 TAG,
                                 "configured source app: appId=${appId.ifBlank { "<unchanged>" }}, " +
                                     "appName=${appName.ifBlank { "<unchanged>" }}, " +
-                                    "autoApply=$autoApply",
+                                    "autoApply=$autoApply, stickerShell=$stickerShell",
                             )
                             onDismiss()
                         },
@@ -398,9 +426,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                     WeLogger.w(TAG, "resend: message has no sticker md5 and no appmsg body")
                     false
                 } else {
-                    // Sticker resend goes through the host emoji service; the tail comes from the
-                    // host appmsg hook when the service builds its outgoing appmsg.
-                    WeMessageApi.sendEmojiByMd5(target, md5)
+                    // A sticker row carries no appmsg, so replaying it through the emoji service can
+                    // never show a tail. Send the appmsg shell instead, with its md5 filled in.
+                    WeLogger.i(TAG, "resend sticker as appmsg shell: md5=$md5")
+                    WeMessageApi.sendXmlAppMsg(
+                        target,
+                        AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
+                    )
                 }
             }
         }
