@@ -48,7 +48,13 @@ object AppMsgSourceOverride {
      * requires the appmsg shape, so the shell below is the whole document with the sticker's md5
      * filled in; the host then stores it as a normal appmsg type 8.
      */
-    fun buildStickerShell(md5: String, appId: String, appName: String): String {
+    fun buildStickerShell(
+        md5: String,
+        appId: String,
+        appName: String,
+        emojiInfo: String? = null,
+        totalLen: String? = null,
+    ): String {
         val id = if (appId.isBlank()) "" else " appid=\"${escape(appId)}\"" 
         val info =
             if (appId.isBlank() && appName.isBlank()) {
@@ -61,12 +67,12 @@ object AppMsgSourceOverride {
         val title = if (appName.isBlank()) "" else "<title>${escape(appName)}</title>"
         // The client only treats the row as a sticker when <emojiinfo> is present; carrying the
         // md5 alone is enough for it to resolve the resource from the local emoji store.
-        val emojiInfo = "<emojiinfo>${stickerEmojiInfo(md5)}</emojiinfo>"
+        val emojiBlock = "<emojiinfo>${emojiInfo ?: stickerEmojiInfo(md5)}</emojiinfo>"
         return "<msg>" +
             "<appmsg$id sdkver=\"0\">$title<type>8</type>" +
-            "<appattach><totallen>0</totallen><emoticonmd5>$md5</emoticonmd5>" +
+            "<appattach><totallen>${totalLen ?: "0"}</totallen><emoticonmd5>$md5</emoticonmd5>" +
             "<fileext>pic</fileext><attachid>0:0:$md5</attachid><aeskey></aeskey>" +
-            "$emojiInfo</appattach>" +
+            "$emojiBlock</appattach>" +
             "</appmsg>$info</msg>"
     }
 
