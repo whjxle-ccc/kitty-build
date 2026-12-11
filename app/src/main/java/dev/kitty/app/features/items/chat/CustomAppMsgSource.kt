@@ -70,6 +70,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     /** Message type of an appmsg row. */
     private const val APPMSG_TYPE = 49
 
+    /** appmsg content type of a sticker. */
+    private const val APPMSG_TYPE_STICKER = 8
+
     private val APP_ID_PATTERN = Regex("""^w[wx][0-9a-fA-F]{16}$""")
 
     private var appId by prefOption("chat_custom_source_app_id", "")
@@ -269,14 +272,48 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private fun HookParam.tagHostAppMsg() {
         val existing = args[1] as? String
         val existingTitle = args[2] as? String
+        val content = args[0]
+        val contentType =
+            content
+                ?.let {
+                    runCatching {
+                            it.reflekt().firstFieldOrNull { name = "field_type" }?.get() as? Int
+                        }
+                        .getOrNull()
+                }
+        val contentMd5 =
+            content
+                ?.let {
+                    runCatching {
+                            it.reflekt().firstFieldOrNull { name = "field_md5" }?.get() as? String
+                        }
+                        .getOrNull()
+                }
         // Logged before any decision so a sticker send that already carries an appid is visible
         // instead of silently skipped.
         WeLogger.i(
             TAG,
-            "host appmsg send: appId=${existing ?: "<null>"}, " +
+            "host appmsg send: class=${content?.javaClass?.name}, type=$contentType, " +
+                "md5=$contentMd5, appId=${existing ?: "<null>"}, " +
                 "title=${existingTitle ?: "<null>"}, enabled=${AppMsgSourceOverride.enabled}",
         )
         if (!AppMsgSourceOverride.enabled) return
+
+        // A sticker reaching this funnel has no appmsg body, so tagging appId/title alone shows
+        // nothing. Rebuild it as an appmsg document and hand that to the host instead.
+        if (contentMd5 != null && contentMd5.length == 32 && contentType != APPMSG_TYPE_STICKER) {
+            val parsed =
+                WeAppMsgApi.parseAppMsgXml(
+                    AppMsgSourceOverride.buildStickerShell(contentMd5, appId, appName),
+                )
+            if (parsed != null) {
+                args[0] = parsed
+                if (appId.isNotBlank()) args[1] = appId
+                if (appName.isNotBlank()) args[2] = appName
+                WeLogger.i(TAG, "sticker promoted to appmsg shell: md5=$contentMd5")
+                return
+            }
+        }
 
         // Only tag sends that carry no source app of their own: links, mini programs and shared
         // cards already name their app and must keep it.

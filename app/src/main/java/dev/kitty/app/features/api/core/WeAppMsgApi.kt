@@ -111,6 +111,9 @@ object WeAppMsgApi : ApiFeature() {
         }
     }
 
+    /** Parses an appmsg XML document into the host content object (same parser the host uses). */
+    fun parseAppMsgXml(xml: String): Any? = methodParseXml.method.invoke(null, xml)
+
     fun sendAppMsgObject(target: String, contentObj: Any): NativeSendResult {
         val result =
             methodSendAppMsg.method.invoke(
