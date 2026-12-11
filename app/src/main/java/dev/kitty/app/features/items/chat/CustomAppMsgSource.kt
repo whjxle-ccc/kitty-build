@@ -94,7 +94,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private var stickerShell by prefOption("chat_custom_source_sticker_shell", true)
 
     /** Debug switch: install one logging hook per emoji-service candidate method. */
-    private var probeMethods by prefOption("chat_custom_source_probe", false)
+    private var probeMethods by prefOption("chat_custom_source_probe", true)
 
     private var hostHooked = false
 
@@ -139,8 +139,15 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
         // Probes stay behind a debug preference: while enabled they flood the run log.
         if (probeMethods) {
-            probeEmojiMethods()
-            probeEmojiInfoMethods()
+            WeLogger.i(TAG, "probes enabled; static dex search runs in the background")
+            Thread {
+                    runCatching {
+                            probeEmojiInfoMethods()
+                            probeEmojiMethods()
+                        }
+                        .onFailure { WeLogger.e(TAG, "probe failed", it) }
+                }
+                .start()
         }
         WeMessageApi.msgInfoInsertTarget.hookBefore { logInsertedMessage() }
         if (WeMessageApi.imageSendEntryTarget.isFound) {
