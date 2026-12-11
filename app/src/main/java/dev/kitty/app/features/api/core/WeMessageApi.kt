@@ -1264,28 +1264,37 @@ object WeMessageApi : ApiFeature() {
     }
         .getOrNull()
 
+    /** The host's own emoji send, used both by [sendEmojiByMd5] and by features tagging sends. */
+    val emojiSendTarget by lazy {
+        WeServiceApi.emojiMgrImpl.reflekt().firstMethod {
+            parameters {
+                it[0] == BString &&
+                    it[1] == WeServiceApi.methodSaveEmojiThumb.method.declaringClass &&
+                    it[2] == classMsgInfo.clazz
+            }
+            returnType = void
+        }
+    }
+
     fun sendEmojiByMd5(toUser: String, md5: String): Boolean {
         return runCatching {
             WeLogger.i(TAG, "sending registered emoji")
             val emojiInfo = WeServiceApi.getEmojiInfoByMd5(md5)
 
-            val sendMethod =
-                WeServiceApi.emojiMgrImpl.reflekt().firstMethod {
-                    parameters {
-                        it[0] == BString &&
-                            it[1] == WeServiceApi.methodSaveEmojiThumb.method.declaringClass &&
-                            it[2] == classMsgInfo.clazz
-                    }
-                    returnType = void
-                }
+            val sendMethod = emojiSendTarget
 
             val paramCount = sendMethod.self.parameterCount
-            if (paramCount == 4) {
-                sendMethod.invoke(toUser, emojiInfo, null, null)
-            } else if (paramCount != 5) {
-                sendMethod.invoke(toUser, emojiInfo, null)
-            } else {
-                sendMethod.invoke(toUser, emojiInfo, null, null, 0)
+            AppMsgSourceOverride.ownSend.set(true)
+            try {
+                if (paramCount == 4) {
+                    sendMethod.invoke(toUser, emojiInfo, null, null)
+                } else if (paramCount != 5) {
+                    sendMethod.invoke(toUser, emojiInfo, null)
+                } else {
+                    sendMethod.invoke(toUser, emojiInfo, null, null, 0)
+                }
+            } finally {
+                AppMsgSourceOverride.ownSend.set(false)
             }
 
             true

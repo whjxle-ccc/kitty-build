@@ -121,6 +121,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             WeMessageApi.imageUploadSceneTarget.hookBefore { tagImageScene() }
         }
         WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
+        WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
         }
@@ -176,6 +177,32 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val crossParams = args.getOrNull(4) ?: return
         attachAppInfo(crossParams, id)
         WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
+    }
+
+    /**
+     * Sticker panel sends call the host emoji service directly and never touch an appmsg document,
+     * so the only way to give them a tail is to replace the send: build the appmsg shell from the
+     * sticker's md5, send that instead, and skip the original call.
+     */
+    private fun HookParam.tagHostEmojiSend() {
+        if (AppMsgSourceOverride.ownSend.get()) return
+        if (!AppMsgSourceOverride.enabled) return
+
+        val toUser = (args[0] as? CharSequence)?.toString() ?: return
+        val emoji = args[1] ?: return
+        val md5 =
+            runCatching { emoji.reflekt().firstFieldOrNull { name = "field_md5" }?.get() as? String }
+                .getOrNull() ?: return
+        if (md5.length != 32) return
+        if (appId.isBlank() && appName.isBlank()) return
+
+        WeLogger.i(TAG, "host emoji send replaced with appmsg shell: md5=$md5, to=$toUser")
+        WeMessageApi.sendXmlAppMsg(
+            toUser,
+            AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
+        )
+        // Setting result skips the original call in the bridge (earlyReturn).
+        result = null
     }
 
     /** Diagnostic for the host image dispatcher: logs the argument shape once per send. */

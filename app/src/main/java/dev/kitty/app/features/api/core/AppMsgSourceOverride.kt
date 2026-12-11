@@ -22,6 +22,12 @@ object AppMsgSourceOverride {
     /** Set by the owning feature; false leaves every outgoing document untouched. */
     @Volatile var enabled: Boolean = false
 
+    /**
+     * Marks "this send came from Kitty itself". The sticker hook reacts to the host's own emoji
+     * sends, and Kitty calls the same host method for a plain replay, so the two must not recurse.
+     */
+    val ownSend: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
+
     fun applyTo(xml: String): String = if (enabled) rewrite(xml, appId, appName) else xml
 
     /**
