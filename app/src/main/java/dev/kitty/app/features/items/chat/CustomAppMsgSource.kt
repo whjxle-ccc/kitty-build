@@ -237,6 +237,10 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
      * relying on an obfuscated method name guessed from a signature.
      */
     private fun probeEmojiInfoMethods() {
+        val managerClass =
+            runCatching { WeServiceApi.emojiMgrImpl.javaClass.name }.getOrElse { "<unresolved>" }
+        WeLogger.i(TAG, "emojiMgrImpl class=$managerClass")
+
         withDexSql { runtime ->
             val session = DexMatcherSession(runtime.bridge, runtime.metadata)
             try {
@@ -248,13 +252,54 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                         paramCount = 1..4
                     }
                 WeLogger.i(TAG, "emojiinfo candidates: ${methods.size}")
-                methods.take(MAX_PROBES).forEach { info ->
-                    WeLogger.i(TAG, "emojiinfo candidate: ${info.descriptor}")
+
+                // Only the boolean and self-returning shapes can be a send; everything else is a
+                // decoder or a lookup and just adds noise.
+                val interesting =
+                    methods.filter {
+                        val d = it.descriptor
+                        d.endsWith(")Z") || d.endsWith(")Lcom/tencent/mm/storage/emotion/EmojiInfo;")
+                    }
+                interesting.forEach { info ->
+                    val owner =
+                        info.descriptor
+                            .removePrefix("L")
+                            .substringBefore(';')
+                            .replace('/', '.')
+                    val sameAsManager = owner == managerClass
+                    WeLogger.i(
+                        TAG,
+                        "candidate: ${info.descriptor} owner=$owner isEmojiMgr=$sameAsManager",
+                    )
                     runCatching {
                             val method = info.asMethod
                             method.isAccessible = true
-                            method.hookBefore {
-                                WeLogger.i(TAG, "emojiinfo hit: ${info.descriptor}")
+                            if (method.parameterCount >= 1) {
+                                method.hookBefore {
+                                    val emoji = args.firstOrNull()
+                                    val md5 =
+                                        runCatching {
+                                                emoji
+                                                    ?.reflekt()
+                                                    ?.firstFieldOrNull { name = "field_md5" }
+                                                    ?.get() as? String
+                                            }
+                                            .getOrNull()
+                                    val frames =
+                                        Throwable()
+                                            .stackTrace
+                                            .asSequence()
+                                            .filter { it.className.startsWith("com.tencent.mm") }
+                                            .take(6)
+                                            .joinToString(" < ") {
+                                                it.className.substringAfterLast('.') + "." + it.methodName
+                                            }
+                                    WeLogger.i(
+                                        TAG,
+                                        "send candidate hit: ${info.descriptor} md5=$md5 " +
+                                            "stack=$frames",
+                                    )
+                                }
                             }
                         }
                         .onFailure { WeLogger.w(TAG, "candidate hook skipped: ${info.descriptor}") }
