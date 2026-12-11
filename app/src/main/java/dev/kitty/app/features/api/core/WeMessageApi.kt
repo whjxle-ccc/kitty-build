@@ -539,6 +539,12 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    /**
+     * `(path, scene, selfWxId, toUser, crossParams)` constructor of the image send task. The host UI
+     * and [sendImage] share this class, so it is the one image entry every send path passes.
+     */
+    val imageTaskConstructor get() = taskConstructor
+
     /** `NetSceneSendMsg(toUser, content, type, flag, obj[, msgSource])`: every plain send funnel. */
     val netSceneSendMsgTarget get() = ctorNetSceneSendMsg
 

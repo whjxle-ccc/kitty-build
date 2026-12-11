@@ -106,6 +106,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         WeMessageApi.imageUploadSendTarget.hookBefore { tagHostImage() }
         WeMessageApi.netSceneSendMsgTarget.hookBefore { tagNetSceneSendMsg() }
         WeMessageApi.imageUploadSceneTarget.hookBefore { tagImageScene() }
+        WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
         WeLogger.i(TAG, "host send hooks installed")
     }
 
@@ -127,6 +128,28 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             TAG,
             "tagged send msg ctor: appId=${appId.ifBlank { "<unchanged>" }}, appName=$appName",
         )
+    }
+
+    /**
+     * The image send task is built for both the host UI and Kitty, so tagging its `crossParams`
+     * here covers plain photo sends that never reach the upload service method directly.
+     */
+    private fun HookParam.tagImageTask() {
+        WeLogger.i(TAG, "image task ctor: args=${args.size}")
+        if (!AppMsgSourceOverride.enabled) return
+
+        val id = AppMsgSourceOverride.appId
+        if (id.isBlank()) return
+        val crossParams = args.getOrNull(4) ?: return
+        attachAppInfo(crossParams, id)
+        WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
+    }
+
+    private fun attachAppInfo(crossParams: Any, id: String) {
+        val appInfoClass = WeMessageApi.appInfoSetAppIdTarget.method.declaringClass
+        val appInfo = appInfoClass.createInstance()
+        WeMessageApi.appInfoSetAppIdTarget.method.invoke(appInfo, id)
+        crossParams.reflekt().firstField { type = appInfoClass }.set(appInfo)
     }
 
     /** Legacy upload scene carries the appinfo document as the 8th constructor argument. */
@@ -163,10 +186,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val params = args[0] ?: return
         val crossParams =
             params.javaClass.reflekt().firstField { type { !it.isBuiltin } }.get() ?: return
-        val appInfoClass = WeMessageApi.appInfoSetAppIdTarget.method.declaringClass
-        val appInfo = appInfoClass.createInstance()
-        WeMessageApi.appInfoSetAppIdTarget.method.invoke(appInfo, id)
-        crossParams.reflekt().firstField { type = appInfoClass }.set(appInfo)
+        attachAppInfo(crossParams, id)
         WeLogger.i(TAG, "tagged host image send: appId=$id")
     }
 
