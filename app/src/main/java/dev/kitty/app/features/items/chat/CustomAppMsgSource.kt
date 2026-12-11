@@ -227,7 +227,20 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             val first = method.parameterTypes.firstOrNull() ?: return@forEach
             if (first != BString::class.java && first != String::class.java) return@forEach
             method.isAccessible = true
-            method.hookBefore { WeLogger.i(TAG, "emoji probe hit: ${method.name}/${method.parameterCount}") }
+            val signature =
+                method.name + "/" + method.parameterCount + "(" +
+                    method.parameterTypes.joinToString(",") { it.simpleName } + ")"
+            method.hookBefore {
+                val frames =
+                    Throwable()
+                        .stackTrace
+                        .asSequence()
+                        .map { it.className.substringAfterLast('.') }
+                        .filterNot { it.contains("CustomAppMsgSource") || it.contains("HookUtils") }
+                        .take(3)
+                        .joinToString(" < ")
+                WeLogger.i(TAG, "emoji probe hit: $signature  stack=$frames")
+            }
             installed++
         }
         WeLogger.i(TAG, "emoji probes installed: $installed")
