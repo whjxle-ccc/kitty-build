@@ -18,11 +18,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Extension
+import dev.ujhhgtg.dexsql.matcher.DexMatcherSession
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.createInstance
 import dev.ujhhgtg.reflekt.utils.isBuiltin
 import dev.kitty.app.R
 import dev.kitty.app.data.KvStore.prefOption
+import dev.kitty.app.dex.asMethod
+import dev.kitty.app.dex.withDexSql
 import dev.kitty.app.features.api.core.AppMsgSourceOverride
 import dev.kitty.app.features.api.core.WeAppMsgApi
 import dev.kitty.app.features.api.core.WeMessageApi
@@ -135,7 +138,10 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         WeMessageApi.imageTaskConstructor.hookBefore { tagImageTask() }
         WeMessageApi.emojiSendTarget.hookBefore { tagHostEmojiSend() }
         // Probes stay behind a debug preference: while enabled they flood the run log.
-        if (probeMethods) probeEmojiMethods()
+        if (probeMethods) {
+            probeEmojiMethods()
+            probeEmojiInfoMethods()
+        }
         WeMessageApi.msgInfoInsertTarget.hookBefore { logInsertedMessage() }
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
@@ -217,6 +223,34 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     }
 
     private fun msgInfoClassName(): String = WeMessageApi.classMsgInfo.clazz.name
+
+    /**
+     * Static search: every 1-3 argument method in the emoji plugin that takes an `EmojiInfo`.
+     * Sending a sticker starts from one of these, so the log names the real entry instead of
+     * relying on an obfuscated method name guessed from a signature.
+     */
+    private fun probeEmojiInfoMethods() {
+        withDexSql { runtime ->
+            val session = DexMatcherSession(runtime.bridge, runtime.metadata)
+            try {
+                val methods =
+                    session.findMethods {
+                        searchPackages("com.tencent.mm.plugin.emoji")
+                        paramTypes("com.tencent.mm.storage.emotion.EmojiInfo")
+                        paramCount = 1..3
+                    }
+                WeLogger.i(TAG, "emojiinfo candidates: ${methods.size}")
+                methods.take(MAX_PROBES).forEach { info ->
+                    WeLogger.i(TAG, "emojiinfo candidate: ${info.descriptor}")
+                    val method = info.asMethod
+                    method.isAccessible = true
+                    method.hookBefore { WeLogger.i(TAG, "emojiinfo hit: ${info.descriptor}") }
+                }
+            } finally {
+                session.close()
+            }
+        }
+    }
 
     /**
      * The emoji service exposes many overloads and the panel picks one we have not identified yet.
