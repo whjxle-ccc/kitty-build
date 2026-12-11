@@ -40,6 +40,12 @@ object WeAppMsgApi : ApiFeature() {
             }
             .first()
     }
+    /**
+     * The host's own appmsg send (`AppMsgLogic.sendAppMsg(content, appId, title, toUser, path,
+     * thumb)`), exposed for features that need to tag an outgoing appmsg before it leaves.
+     */
+    val appMsgSendTarget get() = methodSendAppMsg
+
     private val methodSendAppMsg by dexMethod {
         declaredClass = classAppMsgLogic.data.name
         modifiers = Modifier.STATIC

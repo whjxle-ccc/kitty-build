@@ -539,6 +539,12 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    /** Host image upload entry, exposed so a feature can attach an appinfo block. */
+    val imageUploadSendTarget get() = methodImgUploadFeatureServiceSendImage
+
+    /** `AppInfo.setAppId(String)` on the upload params appinfo object. */
+    val appInfoSetAppIdTarget get() = methodAppInfoSetAppId
+
     private val legacyImageUpload =
         dexGroup(whenAbsent = { methodImgUploadFeatureServiceNewPathProbe })
     private val ctorNetSceneUploadMsgImg by legacyImageUpload.dexConstructor {

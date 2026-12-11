@@ -18,10 +18,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Extension
+import dev.ujhhgtg.reflekt.reflekt
+import dev.ujhhgtg.reflekt.utils.createInstance
+import dev.ujhhgtg.reflekt.utils.isBuiltin
 import dev.kitty.app.R
 import dev.kitty.app.data.KvStore.prefOption
 import dev.kitty.app.features.api.core.AppMsgSourceOverride
+import dev.kitty.app.features.api.core.WeAppMsgApi
 import dev.kitty.app.features.api.core.WeMessageApi
+import dev.kitty.app.features.api.core.WeServiceApi
 import dev.kitty.app.features.api.core.models.MessageInfo
 import dev.kitty.app.features.api.core.models.SourceAppPresets
 import dev.kitty.app.features.api.ui.WeChatMessageContextMenuApi
@@ -36,6 +41,7 @@ import dev.kitty.app.ui.content.m3.SwitchWidget
 import dev.kitty.app.ui.utils.ExtensionIcon
 import dev.kitty.app.ui.utils.ListItem
 import dev.kitty.app.ui.utils.showComposeDialog
+import dev.kitty.app.utils.HookParam
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.android.showToastSuspend
 import kotlinx.coroutines.CoroutineScope
@@ -43,13 +49,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Attaches a custom source app to appmsg payloads: `<appinfo><appname>` becomes the tail text under
- * the bubble and the appmsg `appid` selects the icon.
+ * Attaches a custom source app to chat media: `<appinfo><appname>` is the tail text under the
+ * bubble and the appid selects the icon.
  *
- * Two entry points share one configuration:
- * - the settings row edits the pair and optionally applies it to every appmsg Kitty sends;
- * - the long-press menu replays a single message with the configured pair, which is the only way to
- *   keep the tail on stickers (their fast resend path drops the original `<appinfo>`).
+ * Two things are covered here:
+ * - the host's own sends, hooked so photos and appmsg shares typed in WeChat itself carry the pair
+ *   (the module API only ever sees messages Kitty sends, which is why the first cut looked inert);
+ * - the long-press action, which replays one message and is the only path for an explicit retag.
  */
 object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMenuItemsProvider {
     override val technicalId = "聊天自定义尾巴"
@@ -67,11 +73,14 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     private var appName by prefOption("chat_custom_source_app_name", "")
 
-    private var autoApply by prefOption("chat_custom_source_auto_apply", false)
+    private var autoApply by prefOption("chat_custom_source_auto_apply", true)
+
+    private var hostHooked = false
 
     override fun onEnable() {
         pushOverride()
         WeChatMessageContextMenuApi.addProvider(this)
+        hookHostSends()
     }
 
     override fun onDisable() {
@@ -83,6 +92,50 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         AppMsgSourceOverride.appId = appId
         AppMsgSourceOverride.appName = appName
         AppMsgSourceOverride.enabled = autoApply && (appId.isNotBlank() || appName.isNotBlank())
+    }
+
+    /**
+     * Registers the host-side hooks once. They stay installed across toggles and only act while
+     * [AppMsgSourceOverride.enabled] is set, so disabling restores untouched sends immediately.
+     */
+    private fun hookHostSends() {
+        if (hostHooked) return
+        hostHooked = true
+
+        WeAppMsgApi.appMsgSendTarget.hookBefore { tagHostAppMsg() }
+        WeMessageApi.imageUploadSendTarget.hookBefore { tagHostImage() }
+        WeLogger.i(TAG, "host send hooks installed")
+    }
+
+    private fun HookParam.tagHostAppMsg() {
+        if (!AppMsgSourceOverride.enabled) return
+
+        // Only tag sends that carry no source app of their own: stickers go out with an empty
+        // appid/title, while links, mini programs and shared cards already name their app and
+        // must keep it.
+        val existing = args[1] as? String
+        if (!existing.isNullOrBlank()) return
+
+        val id = AppMsgSourceOverride.appId
+        val name = AppMsgSourceOverride.appName
+        if (id.isNotBlank()) args[1] = id
+        if (name.isNotBlank()) args[2] = name
+        WeLogger.i(TAG, "tagged host appmsg send: appId=${id.ifBlank { "<unchanged>" }}, appName=$name")
+    }
+
+    private fun HookParam.tagHostImage() {
+        if (!AppMsgSourceOverride.enabled) return
+        val id = AppMsgSourceOverride.appId
+        if (id.isBlank()) return
+
+        val params = args[0] ?: return
+        val crossParams =
+            params.javaClass.reflekt().firstField { type { !it.isBuiltin } }.get() ?: return
+        val appInfoClass = WeMessageApi.appInfoSetAppIdTarget.method.declaringClass
+        val appInfo = appInfoClass.createInstance()
+        WeMessageApi.appInfoSetAppIdTarget.method.invoke(appInfo, id)
+        crossParams.reflekt().firstField { type = appInfoClass }.set(appInfo)
+        WeLogger.i(TAG, "tagged host image send: appId=$id")
     }
 
     override fun onClick(context: ComponentActivity) {
@@ -161,7 +214,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             WeLogger.i(
                                 TAG,
                                 "configured source app: appId=${appId.ifBlank { "<unchanged>" }}, " +
-                                    "appName=${appName.ifBlank { "<unchanged>" }}, autoApply=$autoApply",
+                                    "appName=${appName.ifBlank { "<unchanged>" }}, " +
+                                    "autoApply=$autoApply",
                             )
                             onDismiss()
                         },
@@ -251,8 +305,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             ),
         )
 
-    private fun isSupported(msgInfo: MessageInfo): Boolean =
-        msgInfo.actualContent.contains("<appmsg")
+    /** Stickers arrive as `<emoji>` rows; images as `<img>`; other shares as `<appmsg>`. */
+    private fun isSupported(msgInfo: MessageInfo): Boolean {
+        val content = msgInfo.actualContent
+        return content.contains("<appmsg") ||
+            content.contains("<img") ||
+            msgInfo.stickerMd5 != null
+    }
 
     private fun resend(msgInfo: MessageInfo): Boolean {
         if (appId.isBlank() && appName.isBlank()) {
@@ -260,13 +319,39 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             return false
         }
 
-        val rewritten = AppMsgSourceOverride.rewrite(msgInfo.actualContent, appId, appName)
+        val content = msgInfo.actualContent
+        val target = msgInfo.talker
         WeLogger.i(
             TAG,
             "resend with custom source: appId=${appId.ifBlank { "<unchanged>" }}, " +
                 "appName=${appName.ifBlank { "<unchanged>" }}",
         )
-        return WeMessageApi.sendXmlAppMsg(msgInfo.talker, rewritten)
+
+        return when {
+            content.contains("<appmsg") ->
+                WeMessageApi.sendXmlAppMsg(
+                    target,
+                    AppMsgSourceOverride.rewrite(content, appId, appName),
+                )
+
+            content.contains("<img") -> {
+                val md5 = WeServiceApi.getImageMd5FromMsgInfo(msgInfo)
+                WeMessageApi.sendImageByMd5(target, md5, appId.ifBlank { null })
+                true
+            }
+
+            else -> {
+                val md5 = msgInfo.stickerMd5
+                if (md5 == null) {
+                    WeLogger.w(TAG, "resend: message has no sticker md5 and no appmsg body")
+                    false
+                } else {
+                    // Sticker resend goes through the host emoji service; the tail comes from the
+                    // host appmsg hook when the service builds its outgoing appmsg.
+                    WeMessageApi.sendEmojiByMd5(target, md5)
+                }
+            }
+        }
     }
 
     /** Blank means "keep the document's own appid", which is a valid configuration. */
