@@ -59,11 +59,29 @@ object AppMsgSourceOverride {
                     "</appinfo>"
             }
         val title = if (appName.isBlank()) "" else "<title>${escape(appName)}</title>"
+        // The client only treats the row as a sticker when <emojiinfo> is present; carrying the
+        // md5 alone is enough for it to resolve the resource from the local emoji store.
+        val emojiInfo = "<emojiinfo>${stickerEmojiInfo(md5)}</emojiinfo>"
         return "<msg>" +
             "<appmsg$id sdkver=\"0\">$title<type>8</type>" +
             "<appattach><totallen>0</totallen><emoticonmd5>$md5</emoticonmd5>" +
-            "<fileext>pic</fileext><attachid>0:0:$md5</attachid><aeskey></aeskey></appattach>" +
+            "<fileext>pic</fileext><attachid>0:0:$md5</attachid><aeskey></aeskey>" +
+            "$emojiInfo</appattach>" +
             "</appmsg>$info</msg>"
+    }
+
+    /**
+     * Minimal emojiinfo document: protobuf field 1 holds the md5 string, which is the only part the
+     * sender's client needs to look the sticker up locally.
+     */
+    private fun stickerEmojiInfo(md5: String): String {
+        val bytes = ByteArray(2 + md5.length / 2)
+        bytes[0] = 0x0a
+        bytes[1] = (md5.length / 2).toByte()
+        md5.chunked(2).forEachIndexed { index, hex ->
+            bytes[2 + index] = hex.toInt(16).toByte()
+        }
+        return java.util.Base64.getEncoder().encodeToString(bytes)
     }
 
     /** True when [content] is a sticker document (`<msg><emoji …>`). */
