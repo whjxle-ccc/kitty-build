@@ -75,12 +75,14 @@ object AppMsgSourceOverride {
      * sender's client needs to look the sticker up locally.
      */
     private fun stickerEmojiInfo(md5: String): String {
-        val bytes = ByteArray(2 + md5.length / 2)
+        // field 1 is the md5 as a 32-character ASCII string, not the 16 raw bytes: real payloads
+        // decode to `0a 20 <ascii md5>`, and the raw-byte form is what made the client fall back to
+        // a card.
+        val ascii = md5.toByteArray(Charsets.US_ASCII)
+        val bytes = ByteArray(2 + ascii.size)
         bytes[0] = 0x0a
-        bytes[1] = (md5.length / 2).toByte()
-        md5.chunked(2).forEachIndexed { index, hex ->
-            bytes[2 + index] = hex.toInt(16).toByte()
-        }
+        bytes[1] = ascii.size.toByte()
+        ascii.copyInto(bytes, 2)
         return java.util.Base64.getEncoder().encodeToString(bytes)
     }
 
