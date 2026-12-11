@@ -257,6 +257,31 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             }
             .getOrNull()
 
+    private fun fieldValue(target: Any?, fieldName: String): Any? =
+        runCatching {
+                target
+                    ?.reflekt()
+                    ?.firstFieldOrNull {
+                        name = fieldName
+                        superclass()
+                    }
+                    ?.get()
+            }
+            .getOrNull()
+
+    private fun setFieldValue(target: Any, fieldName: String, value: Any?): Boolean =
+        runCatching {
+                target
+                    .reflekt()
+                    .firstField {
+                        name = fieldName
+                        superclass()
+                    }
+                    .set(value)
+                true
+            }
+            .getOrDefault(false)
+
     private fun msgInfoClassName(): String = WeMessageApi.classMsgInfo.clazz.name
 
     /**
@@ -293,27 +318,30 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 runCatching {
                         method.hookBefore {
                             storageHooks++
+                            val info = args.firstOrNull { it != null } ?: return@hookBefore
+                            val type = fieldValue(info, "field_type") as? Int
+                            val content = fieldValue(info, "field_content") as? String
                             if (storageHooks <= MAX_PROBES) {
-                                val info = args.firstOrNull { it?.javaClass?.name == msgInfo }
-                                val type =
-                                    runCatching {
-                                            info?.reflekt()
-                                                ?.firstFieldOrNull { name = "field_type" }
-                                                ?.get() as? Int
-                                        }
-                                        .getOrNull()
-                                val content =
-                                    runCatching {
-                                            info?.reflekt()
-                                                ?.firstFieldOrNull { name = "field_content" }
-                                                ?.get() as? String
-                                        }
-                                        .getOrNull()
                                 WeLogger.i(
                                     TAG,
                                     "storage ${method.name}/${method.parameterCount}: " +
-                                        "type=$type content=${content?.take(50)}",
+                                        "arg=${info.javaClass.simpleName} type=$type " +
+                                        "content=${content?.take(40)}",
                                 )
+                            }
+                            if (type !in STICKER_TYPES) return@hookBefore
+                            if (!stickerShell || !AppMsgSourceOverride.enabled) return@hookBefore
+                            val md5 = AppMsgSourceOverride.stickerMd5(content.orEmpty())
+                            if (md5 == null) {
+                                WeLogger.w(TAG, "storage rewrite skipped: no md5")
+                                return@hookBefore
+                            }
+                            if (setFieldValue(info, "field_content", AppMsgSourceOverride.buildStickerShell(md5, appId, appName)) &&
+                                setFieldValue(info, "field_type", APPMSG_TYPE)
+                            ) {
+                                WeLogger.i(TAG, "storage row rewritten: md5=$md5")
+                            } else {
+                                WeLogger.w(TAG, "storage rewrite failed for md5=$md5")
                             }
                         }
                     }
