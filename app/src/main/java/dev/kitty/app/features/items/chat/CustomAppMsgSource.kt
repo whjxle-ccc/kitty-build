@@ -240,18 +240,24 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         withDexSql { runtime ->
             val session = DexMatcherSession(runtime.bridge, runtime.metadata)
             try {
+                // No package filter: the panel may hand the EmojiInfo to a UI or storage helper
+                // outside plugin.emoji, and a wrong package is exactly what hid the entry before.
                 val methods =
                     session.findMethods {
-                        searchPackages("com.tencent.mm.plugin.emoji")
                         paramTypes("com.tencent.mm.storage.emotion.EmojiInfo")
-                        paramCount = 1..3
+                        paramCount = 1..4
                     }
                 WeLogger.i(TAG, "emojiinfo candidates: ${methods.size}")
                 methods.take(MAX_PROBES).forEach { info ->
                     WeLogger.i(TAG, "emojiinfo candidate: ${info.descriptor}")
-                    val method = info.asMethod
-                    method.isAccessible = true
-                    method.hookBefore { WeLogger.i(TAG, "emojiinfo hit: ${info.descriptor}") }
+                    runCatching {
+                            val method = info.asMethod
+                            method.isAccessible = true
+                            method.hookBefore {
+                                WeLogger.i(TAG, "emojiinfo hit: ${info.descriptor}")
+                            }
+                        }
+                        .onFailure { WeLogger.w(TAG, "candidate hook skipped: ${info.descriptor}") }
                 }
             } finally {
                 session.close()
