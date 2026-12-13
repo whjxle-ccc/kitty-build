@@ -182,7 +182,7 @@ object PredictiveBackGestures : SwitchFeature() {
         declaredClass = VAS_LAUNCHER
         name = "onBackPressed"
         returnType = "void"
-        parameters()
+        paramTypes()
     }
 
     /** The native VAS page's own swipe engine. */
@@ -469,7 +469,7 @@ object PredictiveBackGestures : SwitchFeature() {
         declaredClass = EMOJI_CUSTOM_UI
         name = "onBackPressed"
         returnType = "void"
-        parameters()
+        paramTypes()
     }
 
     private val fieldEmojiCustomMode by dexFieldFrom {
@@ -740,7 +740,7 @@ object PredictiveBackGestures : SwitchFeature() {
             activity.reflekt().firstFieldOrNull {
                 name = "mKBLayout"
                 superclass()
-            }?.get(activity) as View?
+            }?.get() as View?
         return keyboard?.isShown == true || confirmMethod.invoke() as Boolean
     }
 
