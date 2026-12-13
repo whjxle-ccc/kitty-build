@@ -115,7 +115,17 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.plugin.subapp.ui.pluginapp.AddMoreFriendsUI",
         "com.tencent.mm.plugin.wallet.pay.ui.WalletPayDeductUI",
         "com.tencent.mm.ui.voicesearch.SearchConversationResultUI",
-        // 常用二级页（8.0.7x 里 BACK 直接 finish）。某个页面若出现「BACK 被吃掉」或
+        // 8.0.76 normal-state pages whose base handler falls through to the activity back chain.
+        // These entries are for the page-level exit path; their edit/flow sub-states remain handled
+        // by WeChat's own key chain when they are active.
+        "com.tencent.mm.plugin.fav.ui.FavoriteIndexUI",
+        "com.tencent.mm.plugin.mall.ui.MallIndexUIv2",
+        "com.tencent.mm.plugin.emoji.ui.EmojiCustomUI",
+        "com.tencent.mm.plugin.emoji.ui.EmojiMineUI",
+        "com.tencent.mm.plugin.emoji.ui.EmojiSortUI",
+        "com.tencent.mm.plugin.emoji.ui.EmojiPaidUI",
+        "com.tencent.mm.plugin.emoji.ui.v2.EmojiStoreV2UI",
+        "com.tencent.mm.plugin.emoji.ui.v3.EmojiStoreV3HomeUI",
         // 「动画播了页面没走」，删掉对应行即可退回 legacy。
         "com.tencent.mm.plugin.profile.ui.ContactInfoUI",
         "com.tencent.mm.plugin.profile.ui.ContactMoreInfoUI",

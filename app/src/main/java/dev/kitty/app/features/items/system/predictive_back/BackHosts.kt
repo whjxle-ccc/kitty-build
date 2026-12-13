@@ -27,15 +27,14 @@ interface BackHost {
     /** Whether a BACK was consumed outside the key chain during the replay. */
     fun consumedOutsideKeyChain(): Boolean = false
 
+    /** Whether a driven chat swipe should release through the host's native exit path. */
+    fun shouldCommitSwipe(): Boolean = isChatForeground()
+
     /**
      * Whether to still leave through the platform's default back when an untracked consumer took a
      * BACK the system had already animated as leaving. Only safe where leaving is non-destructive.
      */
     val leavesAfterUntrackedConsumer: Boolean
-        get() = false
-
-    /** Whether an independent chat should prefer a committed home frame as its destination. */
-    val prefersHomePreview: Boolean
         get() = false
 
     /** State dump for diagnostics. */
@@ -48,9 +47,14 @@ class LauncherBackHost(private val activity: Activity) : BackHost {
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun readyChatSwipeLayout() =
-        PredictiveBackGestures.readyLauncherChatSwipeLayout(activity)
+        if (PredictiveBackGestures.isLauncherVasPaneVisible(activity))
+            PredictiveBackGestures.readyVasSwipeLayout(activity)
+        else PredictiveBackGestures.readyLauncherChatSwipeLayout(activity)
 
     override fun isChatForeground() = PredictiveBackGestures.isLauncherChatForeground(activity)
+
+    override fun shouldCommitSwipe() =
+        PredictiveBackGestures.isLauncherVasPaneVisible(activity) || isChatForeground()
 
     override fun consumedOutsideKeyChain() = WeLauncherBackApi.isConsumedThisFrame(activity)
 
@@ -81,7 +85,7 @@ class ConversationBackHost(private val activity: Activity) : BackHost {
  * consumer is active.
  */
 class StandardBackHost(private val activity: Activity) : BackHost {
-    override fun isIdle() = PredictiveBackGestures.areStandardConsumersIdle(activity)
+    override fun isIdle() = PredictiveBackGestures.isStandardBackIdle(activity)
 
     override fun describe() = PredictiveBackGestures.describeStandardState(activity)
 }
@@ -92,7 +96,6 @@ class StandardBackHost(private val activity: Activity) : BackHost {
  * the previous activity, so the platform previews it with its cross-activity animation.
  */
 class ChattingBackHost(private val activity: Activity) : BackHost {
-    override val prefersHomePreview = true
     @RequiresApi(Build.VERSION_CODES.R)
     override fun isIdle() = PredictiveBackGestures.isChattingIdle(activity)
 

@@ -20,6 +20,7 @@ import android.view.WindowInsets
 import androidx.annotation.RequiresApi
 import com.android.dx.stock.ProxyBuilder
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
+import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.MMFragment
 import com.tencent.mm.ui.widget.SwipeBackLayout
 import dev.ujhhgtg.dexsql.meta.DexFieldInfo
@@ -90,6 +91,7 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val VAS_ACTIVITY = "com.tencent.mm.ui.vas.VASActivity"
     private const val UI_COMPONENT = "com.tencent.mm.ui.component.UIComponent"
     private const val VAS_LAUNCHER = "com.tencent.mm.ui.vas.launcher.VASLauncher"
+    private const val VAS_COMMON_FRAGMENT = "com.tencent.mm.ui.vas.VASCommonFragment"
     private const val NEW_CHATTING_TAB_UI = "com.tencent.mm.ui.NewChattingTabUI"
     private const val MAIN_TAB_UI = "com.tencent.mm.ui.MainTabUI"
     private const val MM_FRAGMENT = "com.tencent.mm.ui.MMFragment"
@@ -102,6 +104,8 @@ object PredictiveBackGestures : SwitchFeature() {
      * [leavingBackHandlers].
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
+    private const val FAVORITE_INDEX_UI = "com.tencent.mm.plugin.fav.ui.FavoriteIndexUI"
+    private const val EMOJI_CUSTOM_UI = "com.tencent.mm.plugin.emoji.ui.EmojiCustomUI"
 
     private const val BASE_CHATTING_UI_FRAGMENT =
         "com.tencent.mm.ui.chatting.BaseChattingUIFragment"
@@ -161,6 +165,30 @@ object PredictiveBackGestures : SwitchFeature() {
             .single {
                 it.declaredClassName == VAS_LAUNCHER && it.isNoArgBoolean()
             }
+    }
+
+    /** `VASLauncher.M6()`: the fragment currently occupying the launcher VAS pane. */
+    private val methodVasCurrentFragment by dexMethodFrom {
+        methodVasOnBackPressed.data.invokes
+            .distinctBy { it.descriptor }
+            .single {
+                it.declaredClassName == VAS_LAUNCHER &&
+                    it.paramCount == 0 &&
+                    it.returnTypeName == VAS_COMMON_FRAGMENT
+            }
+    }
+
+    private val methodVasOnBackPressed by dexMethod {
+        declaredClass = VAS_LAUNCHER
+        name = "onBackPressed"
+        returnType = "void"
+        parameters()
+    }
+
+    /** The native VAS page's own swipe engine. */
+    private val fieldVasSwipeBackLayout by dexField {
+        declaredClass = VAS_COMMON_FRAGMENT
+        type = SWIPE_BACK_LAYOUT
     }
 
     /** `NewChattingTabUI.m()`: the chat fragment is foreground and takes BACK. */
@@ -415,6 +443,48 @@ object PredictiveBackGestures : SwitchFeature() {
         }
     }
 
+    /** Back closes an active selection mode before it leaves the favorites page. */
+    private val methodFavoriteOnKeyUp by dexMethod {
+        declaredClass = FAVORITE_INDEX_UI
+        name = "onKeyUp"
+        returnType = "boolean"
+        paramTypes("int", "android.view.KeyEvent")
+    }
+
+    private val fieldFavoriteEditAdapter by dexFieldFrom {
+        methodFavoriteOnKeyUp.data.readFields().single {
+            it.declaredClassName == FAVORITE_INDEX_UI && it.typeName != "boolean"
+        }
+    }
+
+    private val fieldFavoriteEditMode by dexFieldFrom {
+        methodFavoriteOnKeyUp.data.readFields().single {
+            it.declaredClassName == fieldFavoriteEditAdapter.data.typeName &&
+                it.typeName == "boolean"
+        }
+    }
+
+    /** EmojiCustomUI leaves through super except while its reorder mode is active. */
+    private val methodEmojiCustomOnBackPressed by dexMethod {
+        declaredClass = EMOJI_CUSTOM_UI
+        name = "onBackPressed"
+        returnType = "void"
+        parameters()
+    }
+
+    private val fieldEmojiCustomMode by dexFieldFrom {
+        methodEmojiCustomOnBackPressed.data.readFields().single {
+            it.declaredClassName == EMOJI_CUSTOM_UI && it.typeName != "boolean"
+        }
+    }
+
+    private val fieldEmojiCustomHandledMode by dexFieldFrom {
+        methodEmojiCustomOnBackPressed.data.readFields().single {
+            it.declaredClassName == fieldEmojiCustomMode.data.typeName &&
+                it.typeName == fieldEmojiCustomMode.data.typeName
+        }
+    }
+
     private fun DexMethodInfo.isNoArgBoolean() = paramCount == 0 && returnTypeName == "boolean"
 
     private fun DexMethodInfo.readFields(): List<DexFieldInfo> =
@@ -537,6 +607,22 @@ object PredictiveBackGestures : SwitchFeature() {
     private fun isVasPaneVisible(activity: Activity): Boolean =
         methodVasPaneVisible.method.invoke(activity) as Boolean
 
+    fun isLauncherVasPaneVisible(activity: Activity): Boolean = isVasPaneVisible(activity)
+
+    /** Launcher VAS fragment's own swipe engine, when its native back gesture is available. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun readyVasSwipeLayout(activity: Activity): SwipeBackLayout? {
+        if (!isVasPaneVisible(activity)) return null
+        val fragment = methodVasCurrentFragment.method.invoke(activity) ?: return null
+        val layout = fieldVasSwipeBackLayout.field.get(fragment) as SwipeBackLayout
+        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
+        if (!layout.isAttachedToWindow || !layout.isShown) return null
+        if (layout.targetContentView.left != 0) return null
+        if (activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false)
+            return null
+        return layout
+    }
+
     /** Null before the tab's fragment has been created. */
     private fun currentTab(activity: Activity): Any? {
         val homeUi = activity.reflekt().firstMethod { name = "getHomeUI" }.invoke()!!
@@ -637,11 +723,45 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasBackHandlingUic(activity) &&
             !hasEnabledAndroidxBackCallback(activity)
 
+    fun isStandardBackIdle(activity: Activity): Boolean =
+        areStandardConsumersIdle(activity) &&
+            !hasWalletBackConsumer(activity) &&
+            !isFavoriteEditMode(activity) &&
+            !isEmojiCustomModeConsumingBack(activity)
+
+    private fun hasWalletBackConsumer(activity: Activity): Boolean {
+        val confirmMethod =
+            activity.reflekt().firstMethodOrNull {
+                name = "needConfirmFinish"
+                parameters()
+                superclass()
+            } ?: return false
+        val keyboard =
+            activity.reflekt().firstFieldOrNull {
+                name = "mKBLayout"
+                superclass()
+            }?.get(activity) as View?
+        return keyboard?.isShown == true || confirmMethod.invoke() as Boolean
+    }
+
+    private fun isFavoriteEditMode(activity: Activity): Boolean {
+        if (!activity.javaClass.isNamed(FAVORITE_INDEX_UI)) return false
+        val adapter = fieldFavoriteEditAdapter.field.get(activity)!!
+        return fieldFavoriteEditMode.field.getBoolean(adapter)
+    }
+
+    private fun isEmojiCustomModeConsumingBack(activity: Activity): Boolean {
+        if (!activity.javaClass.isNamed(EMOJI_CUSTOM_UI)) return false
+        val currentMode = fieldEmojiCustomMode.field.get(activity)
+        val handledMode = fieldEmojiCustomHandledMode.field.get(null)
+        return currentMode === handledMode
+    }
+
     fun describeStandardState(activity: Activity): String =
         "multiTask=${isMultiTaskPanelOpen(activity)} swipeSettling=${isActivitySwipeSettling(activity)} " +
             "vas=${isVasMode(activity)} listeners=${hasBackListeners(activity)} " +
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
-            "androidx=${hasEnabledAndroidxBackCallback(activity)}"
+            "androidx=${hasEnabledAndroidxBackCallback(activity)} wallet=${hasWalletBackConsumer(activity)}"
 
     // --- ChattingUI: the standalone chat page opened without the home UI ---
 
@@ -657,7 +777,7 @@ object PredictiveBackGestures : SwitchFeature() {
             !isChattingImeVisible(activity) &&
             !isChattingConsumed(activity) &&
             areStandardConsumersIdle(activity) &&
-            activitySwipeLayout(activity) == null
+            chattingSwipeLayout(activity) == null
 
     /**
      * [activity]'s native swipe engine when a driven swipe would leave the page right now.
@@ -691,8 +811,23 @@ object PredictiveBackGestures : SwitchFeature() {
         return layout
     }
 
-    /** Keep floating/split-window navigation on the host's path until it returns to full screen. */
     private fun isChattingMultiWindow(activity: Activity): Boolean = activity.isInMultiWindowMode
+
+    /** Collapse an inline home chat before a standalone chat covers the launcher frame. */
+    private fun closeHomeChatting() {
+        val launcher = LauncherUI.getInstance() ?: return
+        if (launcher.isFinishing || launcher.isDestroyed || !launcher.window.decorView.isLaidOut) return
+        val closed =
+            runCatching {
+                launcher.reflekt().firstMethod {
+                    name = "closeChatting"
+                    parameters(Boolean::class)
+                }.invoke(false) as Boolean
+            }.getOrDefault(false)
+        launcher.window.decorView.requestLayout()
+        launcher.window.decorView.invalidate()
+        WeLogger.d(TAG, "home chat collapsed=$closed before the standalone chat page")
+    }
 
     /** Null insets (before the first traversal) count as showing, so the page stays legacy. */
     @RequiresApi(Build.VERSION_CODES.R)
@@ -872,10 +1007,6 @@ object PredictiveBackGestures : SwitchFeature() {
     private val activityCallbacks =
         object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
-                if (activity.javaClass.name == LAUNCHER_UI) {
-                    HomeBackPreview.observe(activity)
-                    HomeBackPreview.onResumed(activity)
-                }
                 controllers[activity]?.onResume()
             }
 
@@ -926,6 +1057,7 @@ object PredictiveBackGestures : SwitchFeature() {
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
                 if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
+                if (kind == HostKind.CHATTING) closeHomeChatting()
             }
 
         Activity::class.reflekt()
@@ -954,7 +1086,11 @@ object PredictiveBackGestures : SwitchFeature() {
         Activity::class.reflekt()
             .methods { name = "performNewIntent" }
             .forEach { method ->
-                method.hookBefore { controllers[thisObject as Activity]?.onNewIntent() }
+                method.hookBefore {
+                    val activity = thisObject as Activity
+                    controllers[activity]?.onNewIntent()
+                    if (hostKindOf(activity.javaClass.name) == HostKind.CHATTING) closeHomeChatting()
+                }
             }
 
         Activity::class.reflekt()
@@ -962,7 +1098,6 @@ object PredictiveBackGestures : SwitchFeature() {
             .hookBefore {
                 val activity = thisObject as Activity
                 controllers.remove(activity)?.detach()
-                HomeBackPreview.onDestroyed(activity)
             }
 
         MULTITASK_UIC.toClass()
@@ -1042,7 +1177,6 @@ object PredictiveBackGestures : SwitchFeature() {
         HostInfo.application.unregisterActivityLifecycleCallbacks(activityCallbacks)
         controllers.values.toList().forEach { it.detach() }
         controllers.clear()
-        HomeBackPreview.clear()
         DialogBackBridge.clear()
     }
 

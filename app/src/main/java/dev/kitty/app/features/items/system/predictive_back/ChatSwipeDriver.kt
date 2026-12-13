@@ -5,7 +5,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
+import com.tencent.mm.ui.widget.SwipeBackLayout
 import java.lang.ref.WeakReference
 
 /**
@@ -19,7 +19,7 @@ import java.lang.ref.WeakReference
  */
 class ChatSwipeDriver
 private constructor(
-    private val layout: ViewGroup,
+    private val layout: SwipeBackLayout,
     private val content: View,
 ) {
     private val downTime = SystemClock.uptimeMillis()
@@ -133,7 +133,7 @@ private constructor(
         fun isDriving(layout: View): Boolean = session?.get()?.layout === layout
 
         /** Captures one engine exclusively; a rejected or failed capture always ends its stream. */
-        fun start(layout: ViewGroup, content: View): ChatSwipeDriver? {
+        fun start(layout: SwipeBackLayout, content: View): ChatSwipeDriver? {
             if (session?.get() != null) return null
             if (!layout.isAttachedToWindow || !content.isAttachedToWindow) return null
             if (layout.width <= 0 || layout.height <= 0 || content.width <= 0 || content.left != 0)
@@ -142,6 +142,7 @@ private constructor(
             // Own the stream before dispatching DOWN, including synchronous host callbacks.
             session = WeakReference(driver)
             try {
+                layout.setOnceDisEnableGesture(false)
                 if (driver.start()) return driver
             } catch (error: Throwable) {
                 runCatching { driver.abort() }.onFailure { error.addSuppressed(it) }

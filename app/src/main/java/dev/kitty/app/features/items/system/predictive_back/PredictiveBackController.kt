@@ -44,7 +44,6 @@ private constructor(
     private var gestureActive = false
     private val syncRunnable = Runnable { syncRegistration() }
     private var driver: ChatSwipeDriver? = null
-    private var homePreview: HomeBackPreview.Session? = null
     private var replayingIdleBack = false
     private var leftDuringReplay = false
 
@@ -62,10 +61,7 @@ private constructor(
 
             override fun onBackProgressed(backEvent: BackEvent) = guarded {
                 val d = driver ?: return@guarded
-                if (d.isAttached) {
-                    d.moveToProgress(backEvent.progress)
-                    homePreview?.update()
-                }
+                if (d.isAttached) d.moveToProgress(backEvent.progress)
                 else {
                     d.abort()
                     endGesture()
@@ -88,9 +84,7 @@ private constructor(
                     driver = null
                     try {
                         if (!d.isAttached) d.abort()
-                        else if (host.isChatForeground()) {
-                            if (homePreview?.commit() == true) d.abort() else d.commit()
-                        } else d.cancel()
+                        else if (host.shouldCommitSwipe()) d.commit() else d.cancel()
                     } catch (error: Throwable) {
                         runCatching { d.abort() }.onFailure { error.addSuppressed(it) }
                         throw error
@@ -165,19 +159,36 @@ private constructor(
             WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
             return
         }
-        val started = ChatSwipeDriver.start(layout, layout.targetContentView)
+        val content = layout.targetContentView
+        var started = ChatSwipeDriver.start(layout, content)
+        if (started == null && canRetryChatSwipe(layout, content)) {
+            WeLogger.d(TAG, "retrying rejected chat swipe capture on ${activity.javaClass.name}")
+            started = ChatSwipeDriver.start(layout, content)
+        }
+        if (started == null) {
+            WeLogger.d(
+                TAG,
+                "chat swipe capture rejected on ${activity.javaClass.name}: " +
+                    "attached=${layout.isAttachedToWindow} shown=${layout.isShown} " +
+                    "layout=${layout.width}x${layout.height} content=${content.width}x${content.height} " +
+                    "left=${content.left}",
+            )
+        }
         // Synthetic dispatch can synchronously cover/destroy this activity before start returns.
         if (attached && !paused && !activity.isFinishing && !activity.isDestroyed) {
             driver = started
-            if (started != null && host.prefersHomePreview) {
-                homePreview = HomeBackPreview.Session.create(activity, layout, layout.targetContentView)
-            }
         } else started?.abort()
     }
 
+    private fun canRetryChatSwipe(
+        layout: com.tencent.mm.ui.widget.SwipeBackLayout,
+        content: android.view.View,
+    ): Boolean =
+        attached && !paused && !activity.isFinishing && !activity.isDestroyed &&
+            content.isAttachedToWindow && content.left == 0 &&
+            host.readyChatSwipeLayout() === layout
+
     private fun endGesture() {
-        homePreview?.close()
-        homePreview = null
         gestureActive = false
         driver = null
         // Deferred: unregistering inside a callback re-enters onBackCancelled via the progress
@@ -186,8 +197,6 @@ private constructor(
     }
 
     private fun abortGesture() {
-        homePreview?.close()
-        homePreview = null
         val d = driver
         driver = null
         gestureActive = false
