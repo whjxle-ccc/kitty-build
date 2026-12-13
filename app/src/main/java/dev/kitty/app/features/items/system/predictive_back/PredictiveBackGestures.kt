@@ -3,6 +3,7 @@ package dev.kitty.app.features.items.system.predictive_back
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityThread
+import android.app.Application
 import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
@@ -12,7 +13,6 @@ import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
-import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -20,7 +20,6 @@ import android.view.WindowInsets
 import androidx.annotation.RequiresApi
 import com.android.dx.stock.ProxyBuilder
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
-import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.MMFragment
 import com.tencent.mm.ui.widget.SwipeBackLayout
 import dev.ujhhgtg.dexsql.meta.DexFieldInfo
@@ -42,6 +41,7 @@ import dev.kitty.app.features.api.ui.WeLauncherBackApi
 import dev.kitty.app.features.core.FeatureCategoryIds
 import dev.kitty.app.features.core.SwitchFeature
 import dev.kitty.app.features.items.system.predictive_back.PredictiveBackGestures.nonConsumingUics
+import dev.kitty.app.utils.HostInfo
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.android.baseActivity
 import java.util.ArrayDeque
@@ -102,13 +102,6 @@ object PredictiveBackGestures : SwitchFeature() {
      * [leavingBackHandlers].
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
-
-    /** How often the first swipe engine is asked to come up, and how far apart. */
-    private const val PRIME_TICKS = 4
-    private const val PRIME_STEP_MS = 250L
-
-    /** Priming backs off while the user is touching the page. */
-    private const val TOUCH_GRACE_MS = 400L
 
     private const val BASE_CHATTING_UI_FRAGMENT =
         "com.tencent.mm.ui.chatting.BaseChattingUIFragment"
@@ -610,8 +603,9 @@ object PredictiveBackGestures : SwitchFeature() {
         if (!fragment.isSupportNavigationSwipeBack) return null
         val layout = fragment.swipeBackLayout
         if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
+        if (!layout.isAttachedToWindow || !layout.isShown) return null
         if (layout.targetContentView.left != 0) return null
-        if (activity.window.decorView.rootWindowInsets!!.isVisible(WindowInsets.Type.ime()))
+        if (activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false)
             return null
         val root = fragment.view as ViewGroup
         val footer = root.findFirst { it is ChatFooter } as ChatFooter?
@@ -663,12 +657,11 @@ object PredictiveBackGestures : SwitchFeature() {
             !isChattingImeVisible(activity) &&
             !isChattingConsumed(activity) &&
             areStandardConsumersIdle(activity) &&
-            chattingSwipeLayout(activity) == null
+            activitySwipeLayout(activity) == null
 
     /**
-     * [activity]'s chat swipe engine when a driven swipe would leave the page right now. Driving it
-     * reproduces the in-window chat's slide-out; the platform preview cannot, because a standalone
-     * chat activity has no drawable page underneath and falls back to a stale task snapshot.
+     * [activity]'s native swipe engine when a driven swipe would leave the page right now.
+     * The preview underneath depends on the host's actual back stack and rendered windows.
      */
     @RequiresApi(Build.VERSION_CODES.R)
     fun readyChattingChatSwipeLayout(activity: Activity): SwipeBackLayout? {
@@ -689,113 +682,17 @@ object PredictiveBackGestures : SwitchFeature() {
             "ime=${isChattingImeVisible(activity)} chat=${isChattingConsumed(activity)} " +
             "swipe=${chattingSwipeLayout(activity) != null}"
 
-    /**
-     * WeChat's own swipe engine for this page, or null while it is missing or already displaced.
-     * The gesture switch is off during the chat enter animation and after a pop-out, so a page that
-     * just became full screen from a floating window would wait a second or two before a swipe
-     * answers. Turning the switch on eagerly removes that wait; `ChatSwipeDriver` re-checks the
-     * engine before every session, so an engine that cannot follow the synthetic stream fails the
-     * start instead of moving anything.
-     */
+    /** Read-only: respect the host's disabled state during entry, exit and window transitions. */
     private fun chattingSwipeLayout(activity: Activity): SwipeBackLayout? {
-        val layout =
-            activity
-                .reflekt()
-                .firstMethod {
-                    name = "getSwipeBackLayout"
-                    superclass()
-                }
-                .invoke() as? SwipeBackLayout ?: return null
-        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) {
-            // A refused write must not escape: the controller degrades the whole page on a throw.
-            // Falling back to the original value keeps the pre-existing wait instead.
-            runCatching { fieldSwipeBackGestureEnabled.field.setBoolean(layout, true) }
-            if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
-        }
+        val layout = activitySwipeLayout(activity) ?: return null
+        if (!layout.isAttachedToWindow || !layout.isShown) return null
+        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
         if (layout.targetContentView.left != 0) return null
         return layout
     }
 
-    /**
-     * True while the page is in a freeform or split window: an edge swipe there belongs to the host,
-     * so predictive back never sees it and taking over would only cost a callback registration. The
-     * page is handled normally again as soon as it is back to full screen — a driven swipe needs no
-     * snapshot, so there is nothing to wait for after a window-mode change.
-     */
+    /** Keep floating/split-window navigation on the host's path until it returns to full screen. */
     private fun isChattingMultiWindow(activity: Activity): Boolean = activity.isInMultiWindowMode
-
-    /**
-     * Collapse the chat `LauncherUI` is showing when a standalone chat page opens above it, so the
-     * page underneath is the home screen and a swipe previews the conversation list. Only applies
-     * when the home page actually has a chat in front; a home page already on its tab list is left
-     * alone. Best effort: the launcher may be pausing or already gone.
-     */
-    private fun closeHomeChatting() {
-        val launcher = LauncherUI.getInstance() ?: return
-        if (launcher.isFinishing || launcher.isDestroyed) return
-        val decor = launcher.window.decorView
-        // Right after a cold start the home page may not have finished its first layout. Collapsing
-        // its chat then leaves the restored header row laid out but never drawn — the blank strip
-        // visible in the preview — because the standalone chat covers the page before it repaints.
-        if (!decor.isLaidOut) return
-        // The foreground flag reads false while another page is being launched over the chat (a
-        // notification or a shared file does exactly that), so it cannot gate the collapse: asking
-        // the home page to close a chat it is not showing is a no-op anyway.
-        val closed =
-            runCatching {
-                    launcher
-                        .reflekt()
-                        .firstMethod {
-                            name = "closeChatting"
-                            parameters(Boolean::class)
-                        }
-                        .invoke(false)
-                }
-                .isSuccess ||
-                runCatching {
-                    launcher.reflekt().firstMethod { name = "closeChatting" }.invoke()
-                }
-                    .isSuccess
-        // The platform previews the launcher's last drawn frame; without a draw pass the stale chat
-        // page stays in it even after the collapse.
-        decor.invalidate()
-        WeLogger.d(TAG, "home chat collapsed=$closed before the standalone chat page")
-    }
-
-    /**
-     * WeChat switches the chat swipe off during the enter animation and turns it back on its own
-     * schedule. [chattingSwipeLayout] forces the switch on, but that only runs from the pre-draw
-     * pass, and a page that never repaints never asks. Worse, the engine rejects the first synthetic
-     * stream a newly enabled page receives, so the very first swipe produced nothing while the one
-     * after it worked.
-     *
-     * Walk the first frames here and drive one throwaway session until the engine accepts it: the
-     * cost is a swipe that cancels itself inside the enter animation (invisible), and the first real
-     * swipe then finds an engine that already answers.
-     */
-    private fun primeChattingSwipe(activity: Activity) {
-        val decor = activity.window.decorView
-        var ticks = 0
-        fun step() {
-            if (activity.isFinishing) return
-            if (ticks++ >= PRIME_TICKS) return
-            // Each attempt dispatches a synthetic DOWN/CANCEL that the list and the footer also see,
-            // so this stays sparse — and never runs while the user is touching the page, which is
-            // what made a freshly opened chat unusable for the first couple of seconds.
-            val touchedRecently =
-                SystemClock.uptimeMillis() - ChatSwipeDriver.lastRealTouchAt < TOUCH_GRACE_MS
-            val layout = if (touchedRecently) null else chattingSwipeLayout(activity)
-            if (layout != null && layout.targetContentView.left == 0) {
-                val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
-                if (primed != null) {
-                    primed.cancel()
-                    return
-                }
-            }
-            if (ticks < PRIME_TICKS) decor.postDelayed(::step, PRIME_STEP_MS)
-        }
-        decor.post(::step)
-    }
 
     /** Null insets (before the first traversal) count as showing, so the page stays legacy. */
     @RequiresApi(Build.VERSION_CODES.R)
@@ -835,15 +732,17 @@ object PredictiveBackGestures : SwitchFeature() {
      * MMFragmentActivity swallows BACK while its own swipe-back is settling. Null when swipe-back
      * is off.
      */
+    private fun activitySwipeLayout(activity: Activity): SwipeBackLayout? =
+        activity
+            .reflekt()
+            .firstMethod {
+                name = "getSwipeBackLayout"
+                superclass()
+            }
+            .invoke() as? SwipeBackLayout
+
     private fun isActivitySwipeSettling(activity: Activity): Boolean {
-        val layout =
-            activity
-                .reflekt()
-                .firstMethod {
-                    name = "getSwipeBackLayout"
-                    superclass()
-                }
-                .invoke() as? SwipeBackLayout? ?: return false
+        val layout = activitySwipeLayout(activity) ?: return false
         return layout.targetContentView.left != 0
     }
 
@@ -970,10 +869,32 @@ object PredictiveBackGestures : SwitchFeature() {
         return null
     }
 
+    private val activityCallbacks =
+        object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                controllers[activity]?.onResume()
+            }
+
+            override fun onActivityPaused(activity: Activity) {
+                controllers[activity]?.onPause()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+
+            override fun onActivityStarted(activity: Activity) {}
+
+            override fun onActivityStopped(activity: Activity) {}
+
+            override fun onActivityDestroyed(activity: Activity) {}
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        }
+
     // --- Hooks ---
 
     @SuppressLint("NewApi") // declaredErrors keeps this feature off below API 34.
     override fun onEnable() {
+        HostInfo.application.registerActivityLifecycleCallbacks(activityCallbacks)
         ApplicationInfo::class.reflekt()
             .firstConstructor {
                 parameters(ApplicationInfo::class.java)
@@ -1001,10 +922,6 @@ object PredictiveBackGestures : SwitchFeature() {
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
                 if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
-                // Collapse the home page's inline chat while it is still on screen: once the
-                // standalone chat covers it, it never gets another draw pass and a driven swipe
-                // would uncover a blank home page instead of the conversation list.
-                if (kind == HostKind.CHATTING) closeHomeChatting()
             }
 
         Activity::class.reflekt()
@@ -1020,7 +937,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
-                        HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
+                        HostKind.CHATTING -> ChattingBackHost(activity)
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
                 WeLogger.d(
@@ -1028,6 +945,12 @@ object PredictiveBackGestures : SwitchFeature() {
                     "${activity.javaClass.name}: ${if (controller != null) "$kind predictive back" else "not opted in by the platform"}",
                 )
                 if (controller != null) controllers[activity] = controller
+            }
+
+        Activity::class.reflekt()
+            .methods { name = "performNewIntent" }
+            .forEach { method ->
+                method.hookBefore { controllers[thisObject as Activity]?.onNewIntent() }
             }
 
         Activity::class.reflekt()
@@ -1076,7 +999,6 @@ object PredictiveBackGestures : SwitchFeature() {
             if (ChatSwipeDriver.injecting) return@hookAfter
             val event = args[0] as MotionEvent
             if (event.actionMasked != MotionEvent.ACTION_DOWN) return@hookAfter
-            ChatSwipeDriver.noteRealTouch()
             val layout = thisObject as SwipeBackLayout
             if (!isOptedIn(layout.context)) return@hookAfter
             // An edge touch inside the system gesture inset belongs to the system back gesture.
@@ -1084,7 +1006,8 @@ object PredictiveBackGestures : SwitchFeature() {
             // (in-window chats and activity-level swipe-back alike) would race it; 3-button nav
             // has no inset, so WeChat's swipe keeps working there.
             val insetLeft =
-                layout.rootWindowInsets!!.getInsets(WindowInsets.Type.systemGestures()).left
+                layout.rootWindowInsets?.getInsets(WindowInsets.Type.systemGestures())?.left
+                    ?: return@hookAfter
             val location = IntArray(2)
             layout.getLocationInWindow(location)
             if (location[0] + event.x < insetLeft) layout.setOnceDisEnableGesture(true)
@@ -1110,7 +1033,8 @@ object PredictiveBackGestures : SwitchFeature() {
 
     @SuppressLint("NewApi") // declaredErrors keeps this feature off below API 34.
     override fun onDisable() {
-        controllers.values.forEach { it.detach() }
+        HostInfo.application.unregisterActivityLifecycleCallbacks(activityCallbacks)
+        controllers.values.toList().forEach { it.detach() }
         controllers.clear()
         DialogBackBridge.clear()
     }
