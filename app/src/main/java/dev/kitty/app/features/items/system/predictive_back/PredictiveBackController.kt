@@ -44,6 +44,7 @@ private constructor(
     private var gestureActive = false
     private val syncRunnable = Runnable { syncRegistration() }
     private var driver: ChatSwipeDriver? = null
+    private var homePreview: HomeBackPreview.Session? = null
     private var replayingIdleBack = false
     private var leftDuringReplay = false
 
@@ -61,7 +62,10 @@ private constructor(
 
             override fun onBackProgressed(backEvent: BackEvent) = guarded {
                 val d = driver ?: return@guarded
-                if (d.isAttached) d.moveToProgress(backEvent.progress)
+                if (d.isAttached) {
+                    d.moveToProgress(backEvent.progress)
+                    homePreview?.update()
+                }
                 else {
                     d.abort()
                     endGesture()
@@ -84,7 +88,9 @@ private constructor(
                     driver = null
                     try {
                         if (!d.isAttached) d.abort()
-                        else if (host.isChatForeground()) d.commit() else d.cancel()
+                        else if (host.isChatForeground()) {
+                            if (homePreview?.commit() == true) d.abort() else d.commit()
+                        } else d.cancel()
                     } catch (error: Throwable) {
                         runCatching { d.abort() }.onFailure { error.addSuppressed(it) }
                         throw error
@@ -161,11 +167,17 @@ private constructor(
         }
         val started = ChatSwipeDriver.start(layout, layout.targetContentView)
         // Synthetic dispatch can synchronously cover/destroy this activity before start returns.
-        if (attached && !paused && !activity.isFinishing && !activity.isDestroyed) driver = started
-        else started?.abort()
+        if (attached && !paused && !activity.isFinishing && !activity.isDestroyed) {
+            driver = started
+            if (started != null && host.prefersHomePreview) {
+                homePreview = HomeBackPreview.Session.create(activity, layout, layout.targetContentView)
+            }
+        } else started?.abort()
     }
 
     private fun endGesture() {
+        homePreview?.close()
+        homePreview = null
         gestureActive = false
         driver = null
         // Deferred: unregistering inside a callback re-enters onBackCancelled via the progress
@@ -174,6 +186,8 @@ private constructor(
     }
 
     private fun abortGesture() {
+        homePreview?.close()
+        homePreview = null
         val d = driver
         driver = null
         gestureActive = false

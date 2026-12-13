@@ -872,6 +872,10 @@ object PredictiveBackGestures : SwitchFeature() {
     private val activityCallbacks =
         object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
+                if (activity.javaClass.name == LAUNCHER_UI) {
+                    HomeBackPreview.observe(activity)
+                    HomeBackPreview.onResumed(activity)
+                }
                 controllers[activity]?.onResume()
             }
 
@@ -956,7 +960,9 @@ object PredictiveBackGestures : SwitchFeature() {
         Activity::class.reflekt()
             .firstMethod { name = "performDestroy" }
             .hookBefore {
-                controllers.remove(thisObject as Activity)?.detach()
+                val activity = thisObject as Activity
+                controllers.remove(activity)?.detach()
+                HomeBackPreview.onDestroyed(activity)
             }
 
         MULTITASK_UIC.toClass()
@@ -1036,6 +1042,7 @@ object PredictiveBackGestures : SwitchFeature() {
         HostInfo.application.unregisterActivityLifecycleCallbacks(activityCallbacks)
         controllers.values.toList().forEach { it.detach() }
         controllers.clear()
+        HomeBackPreview.clear()
         DialogBackBridge.clear()
     }
 

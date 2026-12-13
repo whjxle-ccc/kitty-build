@@ -34,6 +34,10 @@ interface BackHost {
     val leavesAfterUntrackedConsumer: Boolean
         get() = false
 
+    /** Whether an independent chat should prefer a committed home frame as its destination. */
+    val prefersHomePreview: Boolean
+        get() = false
+
     /** State dump for diagnostics. */
     fun describe(): String
 }
@@ -88,6 +92,7 @@ class StandardBackHost(private val activity: Activity) : BackHost {
  * the previous activity, so the platform previews it with its cross-activity animation.
  */
 class ChattingBackHost(private val activity: Activity) : BackHost {
+    override val prefersHomePreview = true
     @RequiresApi(Build.VERSION_CODES.R)
     override fun isIdle() = PredictiveBackGestures.isChattingIdle(activity)
 
