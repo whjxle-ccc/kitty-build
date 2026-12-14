@@ -48,11 +48,6 @@ private constructor(
     private var leftDuringReplay = false
     private var stateReadFailed = false
 
-    /** The system already owns the exit. A second WeChat transition can expose the task backdrop. */
-    fun ownsCloseAnimation(): Boolean =
-        attached && !paused && (replayingBack || leftDuringReplay) && activity.isFinishing &&
-            !activity.isTaskRoot
-
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         syncRegistration()
         true

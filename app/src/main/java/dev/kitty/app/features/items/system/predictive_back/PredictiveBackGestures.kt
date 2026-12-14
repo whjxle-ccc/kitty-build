@@ -1156,8 +1156,9 @@ object PredictiveBackGestures : SwitchFeature() {
             }
             .hookBefore { controllers[thisObject as Activity]?.onLeaving() }
 
-        // MMFragmentActivity.finish() installs a legacy exit transition after super.finish().
-        // Keep the platform's transition when it has already animated this activity away.
+        // Keep WeChat's native close animation for user-triggered back. The same behavior at
+        // git+96e7c141 avoided the black flash on VAS and standard pages. During covered-chat stack
+        // cleanup, suppress only the intermediate activity's transition.
         MM_FRAGMENT_ACTIVITY.toClass()
             .reflekt()
             .firstMethodOrNull {
@@ -1166,8 +1167,8 @@ object PredictiveBackGestures : SwitchFeature() {
             }
             ?.hookBefore {
                 val activity = thisObject as Activity
-                if (controllers[activity]?.ownsCloseAnimation() == true || activity in preparingHomeReturn) {
-                    WeLogger.d(TAG, "keeping system close animation on ${activity.javaClass.name}")
+                if (activity in preparingHomeReturn) {
+                    WeLogger.d(TAG, "keeping home-return transition on ${activity.javaClass.name}")
                     result = null
                 }
             }
