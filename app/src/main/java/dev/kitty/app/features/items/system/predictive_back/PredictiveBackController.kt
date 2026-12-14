@@ -39,6 +39,7 @@ private constructor(
     private val idleBridge = IdleBridge()
 
     private var callbackRegistered = false
+    private var callbackStateLogged = false
     private var gestureActive = false
     private var driver: ChatSwipeDriver? = null
     private var replayingIdleBack = false
@@ -155,7 +156,14 @@ private constructor(
                     degrade(e)
                     true
                 }
-        if (needed == callbackRegistered || gestureActive || isSystemBackGestureInProgress()) return
+        if (needed == callbackRegistered) {
+            if (!callbackStateLogged) {
+                callbackStateLogged = true
+                logCallbackState(needed)
+            }
+            return
+        }
+        if (gestureActive || isSystemBackGestureInProgress()) return
         if (needed) {
             dispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -165,6 +173,20 @@ private constructor(
             dispatcher.unregisterOnBackInvokedCallback(callback)
         }
         callbackRegistered = needed
+        callbackStateLogged = true
+        logCallbackState(needed)
+    }
+
+    private fun logCallbackState(needed: Boolean) {
+        if (
+            activity.javaClass.name == "com.tencent.mm.plugin.mall.ui.MallIndexUIv2" ||
+                activity.javaClass.name == "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
+        ) {
+            WeLogger.d(
+                TAG,
+                "back callback ${if (needed) "custom" else "system"} on ${activity.javaClass.name}: ${host.describe()}",
+            )
+        }
     }
 
     /** Toggling the top callback mid-gesture would retarget the system's own back animation. */
@@ -210,6 +232,7 @@ private constructor(
      */
     private inner class IdleBridge : OnBackInvokedCallback {
         override fun onBackInvoked() {
+            WeLogger.d(TAG, "system back invoked on ${activity.javaClass.name}: ${host.describe()}")
             replayingIdleBack = true
             leftDuringReplay = false
             try {

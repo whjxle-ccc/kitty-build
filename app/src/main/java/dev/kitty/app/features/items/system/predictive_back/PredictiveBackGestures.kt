@@ -718,9 +718,17 @@ object PredictiveBackGestures : SwitchFeature() {
     private fun primeStandardSwipe(activity: Activity) {
         mallSwipePrimed[activity] = false
         val decor = activity.window.decorView
+        WeLogger.d(
+            TAG,
+            "MallIndexUI swipe prime scheduled: finishing=${activity.isFinishing} " +
+                "decorAttached=${decor.isAttachedToWindow} layout=${activitySwipeLayout(activity) != null}",
+        )
         var ticks = 0
         fun step() {
-            if (activity.isFinishing) return
+            if (activity.isFinishing) {
+                WeLogger.d(TAG, "MallIndexUI swipe prime stopped: activity is finishing at tick=$ticks")
+                return
+            }
             if (ticks++ >= PRIME_TICKS) return
             val touchedRecently =
                 SystemClock.uptimeMillis() - ChatSwipeDriver.lastRealTouchAt < TOUCH_GRACE_MS
