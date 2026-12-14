@@ -645,8 +645,17 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasEnabledAndroidxBackCallback(activity)
 
     fun isStandardBackIdle(activity: Activity): Boolean =
-        areStandardConsumersIdle(activity) &&
-            (activity.javaClass.name != MALL_INDEX_UI || readyStandardSwipeLayout(activity) == null)
+        if (isStandardSwipeTarget(activity)) {
+            areMallSwipeConsumersIdle(activity) && readyStandardSwipeLayout(activity) == null
+        } else areStandardConsumersIdle(activity)
+
+    private fun areMallSwipeConsumersIdle(activity: Activity): Boolean =
+        !isMultiTaskPanelOpen(activity) &&
+            !isActivitySwipeSettling(activity) &&
+            !hasBackListeners(activity) &&
+            !isActionBarSearchExpanded(activity) &&
+            !hasBackHandlingUic(activity) &&
+            !hasEnabledAndroidxBackCallback(activity)
 
     fun isStandardSwipeTarget(activity: Activity): Boolean =
         activity.javaClass.name == MALL_INDEX_UI
@@ -654,7 +663,7 @@ object PredictiveBackGestures : SwitchFeature() {
     /** MallIndexUIv2 uses the same native SwipeBackLayout stream as WeChat's contact pages. */
     @RequiresApi(Build.VERSION_CODES.R)
     fun readyStandardSwipeLayout(activity: Activity): SwipeBackLayout? {
-        if (!isStandardSwipeTarget(activity) || !areStandardConsumersIdle(activity)) return null
+        if (!isStandardSwipeTarget(activity) || !areMallSwipeConsumersIdle(activity)) return null
         val layout = activitySwipeLayout(activity) ?: return null
         if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) {
             runCatching { fieldSwipeBackGestureEnabled.field.setBoolean(layout, true) }
