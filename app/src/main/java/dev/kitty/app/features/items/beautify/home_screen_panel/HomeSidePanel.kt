@@ -289,15 +289,17 @@ object HomeSidePanel : SwitchFeature() {
     }
 
     private fun removeSessionsForActivity(activity: Activity) {
+        val sessionsToDetach = mutableListOf<Pair<WxViewPager, HomeSidePanelSession?>>()
         val iterator = sessions.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
             val session = entry.value.get()
             if (session == null || session.ownsActivity(activity)) {
-                session?.detach()
+                sessionsToDetach += entry.key to session
                 iterator.remove()
             }
         }
+        sessionsToDetach.forEach { (_, session) -> session?.detach() }
     }
 
     private fun ensureLauncherEdgeToEdge(activity: Activity) {
@@ -1277,11 +1279,11 @@ object HomeSidePanel : SwitchFeature() {
         }
 
         private fun clearToolbarProfileBindings() {
-            nativeTitleVisibilities.forEach { (title, visibility) ->
+            nativeTitleVisibilities.toList().forEach { (title, visibility) ->
                 title.visibility = visibility
             }
             nativeTitleVisibilities.clear()
-            toolbarProfileBindings.values.forEach(::disposeToolbarProfileBinding)
+            toolbarProfileBindings.values.toList().forEach(::disposeToolbarProfileBinding)
             toolbarProfileBindings.clear()
         }
 
@@ -1400,7 +1402,7 @@ object HomeSidePanel : SwitchFeature() {
         }
 
         private fun restoreActionBarTransform() {
-            actionBarTransformSnapshots.forEach { (actionBar, snapshot) ->
+            actionBarTransformSnapshots.toList().forEach { (actionBar, snapshot) ->
                 restoreActionBarTransform(actionBar, snapshot)
             }
             actionBarTransformSnapshots.clear()

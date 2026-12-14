@@ -773,63 +773,19 @@ object PredictiveBackGestures : SwitchFeature() {
      * because the chat fragment is not reachable from this activity the way it is from
      * `BaseConversationUI`.
      */
-    @RequiresApi(Build.VERSION_CODES.R)
     fun isChattingIdle(activity: Activity): Boolean =
         !isChattingMultiWindow(activity) &&
             !isChattingImeVisible(activity) &&
             !isChattingConsumed(activity) &&
-            areStandardConsumersIdle(activity) &&
-            chattingSwipeLayout(activity) == null
-
-    /**
-     * [activity]'s native swipe engine when a driven swipe would leave the page right now.
-     * The preview underneath depends on the host's actual back stack and rendered windows.
-     */
-    @RequiresApi(Build.VERSION_CODES.R)
-    fun readyChattingChatSwipeLayout(activity: Activity): SwipeBackLayout? {
-        if (
-            isChattingMultiWindow(activity) ||
-                isChattingImeVisible(activity) ||
-                isChattingConsumed(activity) ||
-                !areStandardConsumersIdle(activity)
-        )
-            return null
-        return chattingSwipeLayout(activity)
-    }
+            areStandardConsumersIdle(activity)
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun describeChattingState(activity: Activity): String =
         "multiWindow=${isChattingMultiWindow(activity)} " +
             "standard=${areStandardConsumersIdle(activity)} " +
-            "ime=${isChattingImeVisible(activity)} chat=${isChattingConsumed(activity)} " +
-            "swipe=${chattingSwipeLayout(activity) != null}"
-
-    /** Read-only: respect the host's disabled state during entry, exit and window transitions. */
-    private fun chattingSwipeLayout(activity: Activity): SwipeBackLayout? {
-        val layout = activitySwipeLayout(activity) ?: return null
-        if (!layout.isAttachedToWindow || !layout.isShown) return null
-        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
-        if (layout.targetContentView.left != 0) return null
-        return layout
-    }
+            "ime=${isChattingImeVisible(activity)} chat=${isChattingConsumed(activity)}"
 
     private fun isChattingMultiWindow(activity: Activity): Boolean = activity.isInMultiWindowMode
-
-    /** Collapse an inline home chat before a standalone chat covers the launcher frame. */
-    private fun closeHomeChatting() {
-        val launcher = LauncherUI.getInstance() ?: return
-        if (launcher.isFinishing || launcher.isDestroyed || !launcher.window.decorView.isLaidOut) return
-        val closed =
-            runCatching {
-                launcher.reflekt().firstMethod {
-                    name = "closeChatting"
-                    parameters(Boolean::class)
-                }.invoke(false) as Boolean
-            }.getOrDefault(false)
-        launcher.window.decorView.requestLayout()
-        launcher.window.decorView.invalidate()
-        WeLogger.d(TAG, "home chat collapsed=$closed before the standalone chat page")
-    }
 
     /** Null insets (before the first traversal) count as showing, so the page stays legacy. */
     @RequiresApi(Build.VERSION_CODES.R)
@@ -1059,7 +1015,6 @@ object PredictiveBackGestures : SwitchFeature() {
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
                 if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
-                if (kind == HostKind.CHATTING) closeHomeChatting()
             }
 
         Activity::class.reflekt()
@@ -1091,7 +1046,6 @@ object PredictiveBackGestures : SwitchFeature() {
                 method.hookBefore {
                     val activity = thisObject as Activity
                     controllers[activity]?.onNewIntent()
-                    if (hostKindOf(activity.javaClass.name) == HostKind.CHATTING) closeHomeChatting()
                 }
             }
 

@@ -99,13 +99,6 @@ class ChattingBackHost(private val activity: Activity) : BackHost {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun isIdle() = PredictiveBackGestures.isChattingIdle(activity)
 
-    @RequiresApi(Build.VERSION_CODES.R)
-    override fun readyChatSwipeLayout() =
-        PredictiveBackGestures.readyChattingChatSwipeLayout(activity)
-
-    /** The whole activity is the chat page, so a driven swipe always commits instead of cancelling. */
-    override fun isChatForeground() = true
-
-    @RequiresApi(Build.VERSION_CODES.R)
+    /** Idle standalone chats leave through the platform; active consumers use the legacy chain. */
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
 }
