@@ -38,15 +38,14 @@ private constructor(
         }
     private val idleBridge = IdleBridge()
 
-    private var attached = false
-    private var paused = true
     private var callbackRegistered = false
     private var gestureActive = false
-    private val syncRunnable = Runnable { syncRegistration() }
     private var driver: ChatSwipeDriver? = null
-    private var replayingBack = false
+    private var replayingIdleBack = false
     private var leftDuringReplay = false
-    private var stateReadFailed = false
+
+    /** Set after a state reader threw: stay registered and only replay legacy back from then on. */
+    private var degraded = false
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         syncRegistration()
@@ -59,47 +58,24 @@ private constructor(
 
             override fun onBackProgressed(backEvent: BackEvent) = guarded {
                 val d = driver ?: return@guarded
-                if (d.isAttached) d.moveToProgress(backEvent.progress)
-                else {
-                    d.abort()
-                    endGesture()
-                }
+                if (d.isAttached) d.moveToProgress(backEvent.progress) else driver = null
             }
 
             override fun onBackCancelled() = guarded {
-                val d = driver
-                if (d != null) {
-                    if (d.isAttached) d.cancel() else d.abort()
-                }
+                driver?.takeIf { it.isAttached }?.cancel()
                 endGesture()
             }
 
             override fun onBackInvoked() = guarded {
                 val d = driver
+                endGesture()
                 if (d != null) {
-                    // A native release may synchronously pause this activity. Do not rewind that
-                    // already committing stream from the lifecycle callback.
-                    driver = null
-                    try {
-                        if (!d.isAttached) d.abort()
-                        else if (host.shouldCommitSwipe()) d.commit() else d.cancel()
-                    } catch (error: Throwable) {
-                        runCatching { d.abort() }.onFailure { error.addSuppressed(it) }
-                        throw error
-                    } finally {
-                        endGesture()
-                    }
+                    if (!d.isAttached) return@guarded
+                    if (host.isChatForeground()) d.commit() else d.cancel()
                     return@guarded
                 }
-                endGesture()
                 if (hideImeIfVisible(window)) return@guarded
-                replayingBack = true
-                leftDuringReplay = false
-                try {
-                    @Suppress("DEPRECATION") replayLegacyBack(window) { activity.onBackPressed() }
-                } finally {
-                    replayingBack = false
-                }
+                @Suppress("DEPRECATION") replayLegacyBack(window) { activity.onBackPressed() }
             }
         }
 
@@ -107,38 +83,10 @@ private constructor(
         dispatcher.unregisterOnBackInvokedCallback(originalDefaultCallback)
         REGISTER_SYSTEM_CALLBACK.invoke(dispatcher, idleBridge)
         defaultCallbackField.set(idleBridge)
-        attached = true
         decor.viewTreeObserver.addOnPreDrawListener(preDrawListener)
-        decor.post(syncRunnable)
-    }
-
-    fun onResume() {
-        if (!attached) return
-        paused = false
-        decor.post(syncRunnable)
-    }
-
-    fun onPause() {
-        if (!attached) return
-        paused = true
-        leftDuringReplay = false
-        decor.removeCallbacks(syncRunnable)
-        abortGesture()
-    }
-
-    /** End the old chat's stream before a reused activity handles a notification/share Intent. */
-    fun onNewIntent() {
-        if (!attached) return
-        abortGesture()
-        leftDuringReplay = false
-        if (!paused) decor.post(syncRunnable)
     }
 
     fun detach() {
-        if (!attached) return
-        attached = false
-        decor.removeCallbacks(syncRunnable)
-        abortGesture()
         decor.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
         if (callbackRegistered) dispatcher.unregisterOnBackInvokedCallback(callback)
         callbackRegistered = false
@@ -152,82 +100,46 @@ private constructor(
      * Activity's own default back (`onBackInvoked`, which finishes it asynchronously via ATMS).
      */
     fun onLeaving() {
-        if (replayingBack) leftDuringReplay = true
+        if (replayingIdleBack) leftDuringReplay = true
     }
 
     private fun startGesture(backEvent: BackEvent) {
-        abortGesture()
         gestureActive = true
-        if (isButtonPress(backEvent)) return
+        driver = null
+        if (degraded || isButtonPress(backEvent)) return
         val layout = host.readyChatSwipeLayout()
         if (layout == null) {
             // Something consumes this back first; WeChat's own chain takes it on release.
             WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
             return
         }
-        val content = layout.targetContentView ?: return
-        var started = ChatSwipeDriver.start(layout, content)
-        if (started == null && canRetryChatSwipe(layout, content)) {
-            WeLogger.d(TAG, "retrying rejected chat swipe capture on ${activity.javaClass.name}")
-            started = ChatSwipeDriver.start(layout, content)
-        }
-        if (started == null) {
-            WeLogger.d(
-                TAG,
-                "chat swipe capture rejected on ${activity.javaClass.name}: " +
-                    "attached=${layout.isAttachedToWindow} shown=${layout.isShown} " +
-                    "layout=${layout.width}x${layout.height} content=${content.width}x${content.height} " +
-                    "left=${content.left}",
-            )
-        }
-        // Synthetic dispatch can synchronously cover/destroy this activity before start returns.
-        if (attached && !paused && !activity.isFinishing && !activity.isDestroyed) {
-            driver = started
-        } else started?.abort()
+        driver =
+            ChatSwipeDriver.start(layout, layout.targetContentView)
+                ?: // A page whose gesture switch was just turned back on rejects the first
+                // synthetic stream and accepts the next one, which is why a second swipe worked.
+                // The failed attempt already cancelled itself, so retrying here keeps the
+                // behaviour to one swipe without leaving the engine displaced.
+                ChatSwipeDriver.start(layout, layout.targetContentView)
     }
-
-    private fun canRetryChatSwipe(
-        layout: com.tencent.mm.ui.widget.SwipeBackLayout,
-        content: android.view.View,
-    ): Boolean =
-        attached && !paused && !activity.isFinishing && !activity.isDestroyed &&
-            content.isAttachedToWindow && content.left == 0 &&
-            host.readyChatSwipeLayout() === layout
 
     private fun endGesture() {
         gestureActive = false
         driver = null
         // Deferred: unregistering inside a callback re-enters onBackCancelled via the progress
         // animator.
-        if (attached && !paused) decor.post(syncRunnable)
-    }
-
-    private fun abortGesture() {
-        val d = driver
-        driver = null
-        gestureActive = false
-        if (d != null) {
-            try {
-                d.abort()
-            } catch (error: Throwable) {
-                logFailure(error)
-            }
-        }
+        decor.post(::syncRegistration)
     }
 
     private fun syncRegistration() {
-        if (!attached || paused || gestureActive || activity.isFinishing || activity.isDestroyed) return
         val needed =
-            try {
-                val idle = host.isIdle()
-                stateReadFailed = false
-                !idle
-            } catch (e: Throwable) {
-                if (!stateReadFailed) logFailure(e)
-                stateReadFailed = true
-                true
-            }
-        if (needed == callbackRegistered || isSystemBackGestureInProgress()) return
+            degraded ||
+                try {
+                    !host.isIdle()
+                } catch (e: Throwable) {
+                    degrade(e)
+                    true
+                }
+        if (needed == callbackRegistered || gestureActive || isSystemBackGestureInProgress()) return
         if (needed) {
             dispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -257,23 +169,23 @@ private constructor(
     }
 
     private inline fun guarded(block: () -> Unit) {
-        if (!attached || paused) return
         try {
             block()
         } catch (e: Throwable) {
-            // Keep this gesture on WeChat's legacy chain, then retry predictive state next frame.
-            logFailure(e)
-            abortGesture()
-            endGesture()
+            // A throw here would crash WeChat on a back gesture; fall back to plain legacy back.
+            degrade(e)
+            driver = null
         }
     }
 
-    private fun logFailure(e: Throwable) {
-        WeLogger.e(
-            TAG,
-            "predictive back failed on ${activity.javaClass.name}, falling back to legacy back",
-            e,
-        )
+    private fun degrade(e: Throwable) {
+        if (!degraded)
+            WeLogger.e(
+                TAG,
+                "predictive back failed on ${activity.javaClass.name}, falling back to legacy back",
+                e,
+            )
+        degraded = true
     }
 
     /**
@@ -282,13 +194,12 @@ private constructor(
      */
     private inner class IdleBridge : OnBackInvokedCallback {
         override fun onBackInvoked() {
-            if (!attached || paused) return
-            replayingBack = true
+            replayingIdleBack = true
             leftDuringReplay = false
             try {
                 @Suppress("DEPRECATION") replayLegacyBack(window) { activity.onBackPressed() }
             } finally {
-                replayingBack = false
+                replayingIdleBack = false
             }
             if (leftDuringReplay || activity.isFinishing || host.consumedOutsideKeyChain()) return
             // The system has already animated leaving; an untracked consumer took the back instead.

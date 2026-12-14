@@ -27,9 +27,6 @@ interface BackHost {
     /** Whether a BACK was consumed outside the key chain during the replay. */
     fun consumedOutsideKeyChain(): Boolean = false
 
-    /** Whether a driven chat swipe should release through the host's native exit path. */
-    fun shouldCommitSwipe(): Boolean = isChatForeground()
-
     /**
      * Whether to still leave through the platform's default back when an untracked consumer took a
      * BACK the system had already animated as leaving. Only safe where leaving is non-destructive.
@@ -47,14 +44,9 @@ class LauncherBackHost(private val activity: Activity) : BackHost {
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun readyChatSwipeLayout() =
-        if (PredictiveBackGestures.isLauncherVasPaneVisible(activity))
-            PredictiveBackGestures.readyVasSwipeLayout(activity)
-        else PredictiveBackGestures.readyLauncherChatSwipeLayout(activity)
+        PredictiveBackGestures.readyLauncherChatSwipeLayout(activity)
 
     override fun isChatForeground() = PredictiveBackGestures.isLauncherChatForeground(activity)
-
-    override fun shouldCommitSwipe() =
-        PredictiveBackGestures.isLauncherVasPaneVisible(activity) || isChatForeground()
 
     override fun consumedOutsideKeyChain() = WeLauncherBackApi.isConsumedThisFrame(activity)
 
@@ -87,6 +79,11 @@ class ConversationBackHost(private val activity: Activity) : BackHost {
 class StandardBackHost(private val activity: Activity) : BackHost {
     override fun isIdle() = PredictiveBackGestures.isStandardBackIdle(activity)
 
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun readyChatSwipeLayout() = PredictiveBackGestures.readyStandardSwipeLayout(activity)
+
+    override fun isChatForeground() = PredictiveBackGestures.isStandardSwipeTarget(activity)
+
     override fun describe() = PredictiveBackGestures.describeStandardState(activity)
 }
 
@@ -99,6 +96,13 @@ class ChattingBackHost(private val activity: Activity) : BackHost {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun isIdle() = PredictiveBackGestures.isChattingIdle(activity)
 
-    /** Idle standalone chats leave through the platform; active consumers use the legacy chain. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun readyChatSwipeLayout() =
+        PredictiveBackGestures.readyChattingChatSwipeLayout(activity)
+
+    /** The whole activity is the chat page, so a driven swipe always commits instead of cancelling. */
+    override fun isChatForeground() = true
+
+    @RequiresApi(Build.VERSION_CODES.R)
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
 }
