@@ -478,10 +478,12 @@ object PredictiveBackGestures : SwitchFeature() {
         }
     }
 
+    /** `onBackPressed()` compares its current mode with enum constant `q0.e` (not `q0.d`). */
     private val fieldEmojiCustomHandledMode by dexFieldFrom {
         methodEmojiCustomOnBackPressed.data.readFields().single {
             it.declaredClassName == fieldEmojiCustomMode.data.typeName &&
-                it.typeName == fieldEmojiCustomMode.data.typeName
+                it.typeName == fieldEmojiCustomMode.data.typeName &&
+                it.name == "e"
         }
     }
 
