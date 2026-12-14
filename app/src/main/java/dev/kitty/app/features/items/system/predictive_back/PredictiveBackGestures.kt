@@ -103,6 +103,7 @@ object PredictiveBackGestures : SwitchFeature() {
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
     private const val MALL_INDEX_UI = "com.tencent.mm.plugin.mall.ui.MallIndexUIv2"
+    private const val WALLET_OFFLINE_UI = "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
 
     private const val MALL_PRIME_TICKS = 180
     private const val MALL_PRIME_STEP_MS = 50L
@@ -653,14 +654,13 @@ object PredictiveBackGestures : SwitchFeature() {
         if (!isStandardSwipeTarget(activity)) return areStandardConsumersIdle(activity)
         if (isActivitySwipeSettling(activity)) return true
         if (!areMallSwipeConsumersIdle(activity)) return false
-        val layout = readyStandardSwipeLayout(activity)
-        return layout == null || mallSwipePrimed[activity] != true
+        return readyStandardSwipeLayout(activity) == null
     }
 
     fun markMallSwipeCaptureRejected(activity: Activity) {
         if (!isStandardSwipeTarget(activity)) return
         mallSwipePrimed[activity] = false
-        WeLogger.d(TAG, "MallIndexUI native swipe capture rejected; will re-prime after gesture")
+        WeLogger.d(TAG, "${activity.javaClass.simpleName} native swipe capture rejected; re-prime queued")
     }
 
     fun reprimeMallSwipe(activity: Activity) {
@@ -692,7 +692,7 @@ object PredictiveBackGestures : SwitchFeature() {
     }
 
     fun isStandardSwipeTarget(activity: Activity): Boolean =
-        activity.javaClass.name == MALL_INDEX_UI
+        activity.javaClass.name == MALL_INDEX_UI || activity.javaClass.name == WALLET_OFFLINE_UI
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun readyStandardSwipeLayout(activity: Activity): SwipeBackLayout? {
@@ -715,23 +715,41 @@ object PredictiveBackGestures : SwitchFeature() {
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
             "androidx=${hasEnabledAndroidxBackCallback(activity)} " +
             "wallet=${hasWalletBackConsumer(activity)} " +
-            "mallSwipe=${if (isStandardSwipeTarget(activity)) "ready=${readyStandardSwipeLayout(activity) != null},primed=${mallSwipePrimed[activity] == true}" else "n/a"}"
+            "wechatSwipe=${if (isStandardSwipeTarget(activity)) "ready=${readyStandardSwipeLayout(activity) != null},primed=${mallSwipePrimed[activity] == true}" else "n/a"}"
 
     /** Retry quickly until the visible Mall SwipeBackLayout accepts a native touch stream. */
     private fun primeStandardSwipe(activity: Activity) {
         mallSwipePrimed[activity] = false
         val decor = activity.window.decorView
         var ticks = 0
+        var readinessLogged = false
+        WeLogger.d(
+            TAG,
+            "${activity.javaClass.simpleName} native swipe prime scheduled: attached=${decor.isAttachedToWindow} " +
+                "laidOut=${decor.isLaidOut} focus=${decor.hasWindowFocus()} layout=${activitySwipeLayout(activity) != null}",
+        )
         fun step() {
             if (activity.isFinishing) return
             if (ticks++ >= MALL_PRIME_TICKS) {
                 val layout = activitySwipeLayout(activity)
                 WeLogger.d(
                     TAG,
-                    "MallIndexUI native swipe prime exhausted: ticks=$ticks attached=${layout?.isAttachedToWindow} " +
+                    "${activity.javaClass.simpleName} native swipe prime exhausted: ticks=$ticks attached=${layout?.isAttachedToWindow} " +
                         "shown=${layout?.isShown} left=${layout?.targetContentView?.left} " +
                         "enabled=${layout?.let { fieldSwipeBackGestureEnabled.field.getBoolean(it) }}",
                 )
+                return
+            }
+            if (!decor.isAttachedToWindow || !decor.isLaidOut || !decor.hasWindowFocus()) {
+                if (!readinessLogged) {
+                    readinessLogged = true
+                    WeLogger.d(
+                        TAG,
+                        "${activity.javaClass.simpleName} native swipe prime waiting for window: " +
+                            "attached=${decor.isAttachedToWindow} laidOut=${decor.isLaidOut} focus=${decor.hasWindowFocus()}",
+                    )
+                }
+                decor.postDelayed(::step, MALL_PRIME_STEP_MS)
                 return
             }
             val touchedRecently =
@@ -742,7 +760,7 @@ object PredictiveBackGestures : SwitchFeature() {
                 if (primed != null) {
                     primed.cancel()
                     mallSwipePrimed[activity] = true
-                    WeLogger.d(TAG, "primed MallIndexUI native swipe after $ticks attempts")
+                    WeLogger.d(TAG, "primed ${activity.javaClass.simpleName} native swipe after $ticks attempts")
                     return
                 }
             }
