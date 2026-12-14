@@ -93,6 +93,7 @@ val leavingBackHandlers: Set<String> =
         "com.tencent.mm.plugin.voiceprint.ui.VoiceCreateUI",
         "com.tencent.mm.plugin.wallet.wecoin.ui.WeCoinBalanceDetailView",
         "com.tencent.mm.plugin.mall.ui.MallIndexUIv2",
+        "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI",
         "com.tencent.mm.plugin.walletlock.fingerprint.ui.FingerprintWalletLockUI",
         "com.tencent.mm.plugin.websearch.ui.WebSearchImageLoadingUI",
         "com.tencent.mm.plugin.websearch.ui.WebSearchSnsImageLoadingUI",

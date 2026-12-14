@@ -113,13 +113,22 @@ private constructor(
             WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
             return
         }
+        val firstAttempt = ChatSwipeDriver.start(layout, layout.targetContentView)
         driver =
-            ChatSwipeDriver.start(layout, layout.targetContentView)
+            firstAttempt
                 ?: // A page whose gesture switch was just turned back on rejects the first
                 // synthetic stream and accepts the next one, which is why a second swipe worked.
                 // The failed attempt already cancelled itself, so retrying here keeps the
                 // behaviour to one swipe without leaving the engine displaced.
                 ChatSwipeDriver.start(layout, layout.targetContentView)
+        if (driver == null) {
+            WeLogger.d(
+                TAG,
+                "preview capture rejected on ${activity.javaClass.name}: ${host.describe()} " +
+                    "layout=${layout.width}x${layout.height} content=${layout.targetContentView.width}x${layout.targetContentView.height} " +
+                    "left=${layout.targetContentView.left} attached=${layout.isAttachedToWindow} shown=${layout.isShown}",
+            )
+        }
     }
 
     private fun endGesture() {

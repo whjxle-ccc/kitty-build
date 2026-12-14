@@ -642,7 +642,8 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasBackListeners(activity) &&
             !isActionBarSearchExpanded(activity) &&
             !hasBackHandlingUic(activity) &&
-            !hasEnabledAndroidxBackCallback(activity)
+            !hasEnabledAndroidxBackCallback(activity) &&
+            !hasWalletBackConsumer(activity)
 
     fun isStandardBackIdle(activity: Activity): Boolean =
         if (isStandardSwipeTarget(activity)) {
@@ -697,6 +698,7 @@ object PredictiveBackGestures : SwitchFeature() {
             "vas=${isVasMode(activity)} listeners=${hasBackListeners(activity)} " +
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
             "androidx=${hasEnabledAndroidxBackCallback(activity)} " +
+            "wallet=${hasWalletBackConsumer(activity)} " +
             "mallSwipe=${if (isStandardSwipeTarget(activity)) readyStandardSwipeLayout(activity) != null else "n/a"}"
 
     /** Prime MallIndexUI's native swipe engine before the first user gesture. */
