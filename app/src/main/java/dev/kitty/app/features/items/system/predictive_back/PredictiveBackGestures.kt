@@ -105,7 +105,7 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val MALL_INDEX_UI = "com.tencent.mm.plugin.mall.ui.MallIndexUIv2"
 
     /** How often the first swipe engine is asked to come up, and how far apart. */
-    private const val PRIME_TICKS = 4
+    private const val PRIME_TICKS = 20
     private const val PRIME_STEP_MS = 250L
 
     /** Priming backs off while the user is touching the page. */
@@ -645,7 +645,9 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasEnabledAndroidxBackCallback(activity)
 
     fun isStandardBackIdle(activity: Activity): Boolean =
-        if (isStandardSwipeTarget(activity)) false else areStandardConsumersIdle(activity)
+        if (isStandardSwipeTarget(activity)) {
+            areMallSwipeConsumersIdle(activity) && readyStandardSwipeLayout(activity) == null
+        } else areStandardConsumersIdle(activity)
 
     private fun areMallSwipeConsumersIdle(activity: Activity): Boolean =
         !isMultiTaskPanelOpen(activity) &&
@@ -711,11 +713,24 @@ object PredictiveBackGestures : SwitchFeature() {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
                     primed.cancel()
-                    WeLogger.d(TAG, "primed MallIndexUI swipe engine")
+                    WeLogger.d(TAG, "primed MallIndexUI swipe engine after ${ticks} ticks")
                     return
                 }
             }
-            if (ticks < PRIME_TICKS) decor.postDelayed(::step, PRIME_STEP_MS)
+            if (ticks >= PRIME_TICKS) {
+                val candidate = activitySwipeLayout(activity)
+                WeLogger.d(
+                    TAG,
+                    "MallIndexUI swipe prime exhausted: ticks=$ticks touchedRecently=$touchedRecently " +
+                        "consumersIdle=${areMallSwipeConsumersIdle(activity)} " +
+                        "candidate=${candidate?.javaClass?.simpleName} attached=${candidate?.isAttachedToWindow} " +
+                        "shown=${candidate?.isShown} enabled=${candidate?.let { fieldSwipeBackGestureEnabled.field.getBoolean(it) }} " +
+                        "left=${candidate?.targetContentView?.left} " +
+                        "ime=${decor.rootWindowInsets?.isVisible(WindowInsets.Type.ime())}",
+                )
+                return
+            }
+            decor.postDelayed(::step, PRIME_STEP_MS)
         }
         decor.post(::step)
     }
