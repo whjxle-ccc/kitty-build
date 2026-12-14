@@ -485,6 +485,7 @@ object PredictiveBackGestures : SwitchFeature() {
     // --- Runtime state ---
 
     private val controllers = WeakHashMap<Activity, PredictiveBackController>()
+    private val mallSwipePrimed = WeakHashMap<Activity, Boolean>()
     private val multiTaskUics = WeakHashMap<Activity, Any>()
     private val chatbotUics = WeakHashMap<Activity, Any>()
     private val uicHandlesBack = HashMap<Class<*>, Boolean>()
@@ -645,10 +646,22 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasEnabledAndroidxBackCallback(activity) &&
             !hasWalletBackConsumer(activity)
 
-    fun isStandardBackIdle(activity: Activity): Boolean =
-        if (isStandardSwipeTarget(activity)) {
-            areMallSwipeConsumersIdle(activity) && readyStandardSwipeLayout(activity) == null
-        } else areStandardConsumersIdle(activity)
+    fun isStandardBackIdle(activity: Activity): Boolean {
+        if (!isStandardSwipeTarget(activity)) return areStandardConsumersIdle(activity)
+        if (!areMallSwipeConsumersIdle(activity)) return false
+        val layout = readyStandardSwipeLayout(activity)
+        return layout == null || mallSwipePrimed[activity] != true
+    }
+
+    fun onStandardSwipeCaptureRejected(activity: Activity) {
+        if (!isStandardSwipeTarget(activity)) return
+        mallSwipePrimed[activity] = false
+        WeLogger.d(TAG, "MallIndexUI swipe prime invalidated after capture rejection")
+    }
+
+    fun reprimeStandardSwipe(activity: Activity) {
+        if (!activity.isFinishing && isStandardSwipeTarget(activity)) primeStandardSwipe(activity)
+    }
 
     private fun areMallSwipeConsumersIdle(activity: Activity): Boolean =
         !isMultiTaskPanelOpen(activity) &&
@@ -703,6 +716,7 @@ object PredictiveBackGestures : SwitchFeature() {
 
     /** Prime MallIndexUI's native swipe engine before the first user gesture. */
     private fun primeStandardSwipe(activity: Activity) {
+        mallSwipePrimed[activity] = false
         val decor = activity.window.decorView
         var ticks = 0
         fun step() {
@@ -715,6 +729,7 @@ object PredictiveBackGestures : SwitchFeature() {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
                     primed.cancel()
+                    mallSwipePrimed[activity] = true
                     WeLogger.d(TAG, "primed MallIndexUI swipe engine after ${ticks} ticks")
                     return
                 }
@@ -1125,7 +1140,9 @@ object PredictiveBackGestures : SwitchFeature() {
         Activity::class.reflekt()
             .firstMethod { name = "performDestroy" }
             .hookBefore {
-                controllers.remove(thisObject as Activity)?.detach()
+                val activity = thisObject as Activity
+                controllers.remove(activity)?.detach()
+                mallSwipePrimed.remove(activity)
             }
 
         MULTITASK_UIC.toClass()
