@@ -645,9 +645,7 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasEnabledAndroidxBackCallback(activity)
 
     fun isStandardBackIdle(activity: Activity): Boolean =
-        if (isStandardSwipeTarget(activity)) {
-            areMallSwipeConsumersIdle(activity) && readyStandardSwipeLayout(activity) == null
-        } else areStandardConsumersIdle(activity)
+        if (isStandardSwipeTarget(activity)) false else areStandardConsumersIdle(activity)
 
     private fun areMallSwipeConsumersIdle(activity: Activity): Boolean =
         !isMultiTaskPanelOpen(activity) &&
@@ -696,7 +694,31 @@ object PredictiveBackGestures : SwitchFeature() {
         "multiTask=${isMultiTaskPanelOpen(activity)} swipeSettling=${isActivitySwipeSettling(activity)} " +
             "vas=${isVasMode(activity)} listeners=${hasBackListeners(activity)} " +
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
-            "androidx=${hasEnabledAndroidxBackCallback(activity)}"
+            "androidx=${hasEnabledAndroidxBackCallback(activity)} " +
+            "mallSwipe=${if (isStandardSwipeTarget(activity)) readyStandardSwipeLayout(activity) != null else "n/a"}"
+
+    /** Prime MallIndexUI's native swipe engine before the first user gesture. */
+    private fun primeStandardSwipe(activity: Activity) {
+        val decor = activity.window.decorView
+        var ticks = 0
+        fun step() {
+            if (activity.isFinishing) return
+            if (ticks++ >= PRIME_TICKS) return
+            val touchedRecently =
+                SystemClock.uptimeMillis() - ChatSwipeDriver.lastRealTouchAt < TOUCH_GRACE_MS
+            val layout = if (touchedRecently) null else readyStandardSwipeLayout(activity)
+            if (layout != null && layout.targetContentView.left == 0) {
+                val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
+                if (primed != null) {
+                    primed.cancel()
+                    WeLogger.d(TAG, "primed MallIndexUI swipe engine")
+                    return
+                }
+            }
+            if (ticks < PRIME_TICKS) decor.postDelayed(::step, PRIME_STEP_MS)
+        }
+        decor.post(::step)
+    }
 
     // --- ChattingUI: the standalone chat page opened without the home UI ---
 
@@ -1070,7 +1092,9 @@ object PredictiveBackGestures : SwitchFeature() {
                     when (kind) {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
-                        HostKind.STANDARD -> StandardBackHost(activity)
+                        HostKind.STANDARD -> StandardBackHost(activity).also {
+                            if (isStandardSwipeTarget(activity)) primeStandardSwipe(activity)
+                        }
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
