@@ -652,10 +652,26 @@ object PredictiveBackGestures : SwitchFeature() {
     private fun areMallSwipeConsumersIdle(activity: Activity): Boolean =
         !isMultiTaskPanelOpen(activity) &&
             !isActivitySwipeSettling(activity) &&
+            !hasWalletBackConsumer(activity) &&
             !hasBackListeners(activity) &&
             !isActionBarSearchExpanded(activity) &&
             !hasBackHandlingUic(activity) &&
             !hasEnabledAndroidxBackCallback(activity)
+
+    private fun hasWalletBackConsumer(activity: Activity): Boolean {
+        val confirmMethod =
+            activity.reflekt().firstMethodOrNull {
+                name = "needConfirmFinish"
+                parameters()
+                superclass()
+            } ?: return false
+        val keyboard =
+            activity.reflekt().firstFieldOrNull {
+                name = "mKBLayout"
+                superclass()
+            }?.get() as View?
+        return keyboard?.isShown == true || confirmMethod.invoke() as Boolean
+    }
 
     fun isStandardSwipeTarget(activity: Activity): Boolean =
         activity.javaClass.name == MALL_INDEX_UI
