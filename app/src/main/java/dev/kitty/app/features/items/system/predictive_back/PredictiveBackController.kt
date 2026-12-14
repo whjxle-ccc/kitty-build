@@ -44,6 +44,7 @@ private constructor(
     private var driver: ChatSwipeDriver? = null
     private var replayingIdleBack = false
     private var leftDuringReplay = false
+    private var mallSwipeNeedsReprime = false
 
     /** Set after a state reader threw: stay registered and only replay legacy back from then on. */
     private var degraded = false
@@ -129,12 +130,20 @@ private constructor(
                     "layout=${layout.width}x${layout.height} content=${layout.targetContentView.width}x${layout.targetContentView.height} " +
                     "left=${layout.targetContentView.left} attached=${layout.isAttachedToWindow} shown=${layout.isShown}",
             )
+            if (PredictiveBackGestures.isStandardSwipeTarget(activity)) {
+                PredictiveBackGestures.markMallSwipeCaptureRejected(activity)
+                mallSwipeNeedsReprime = true
+            }
         }
     }
 
     private fun endGesture() {
         gestureActive = false
         driver = null
+        if (mallSwipeNeedsReprime) {
+            mallSwipeNeedsReprime = false
+            decor.post { PredictiveBackGestures.reprimeMallSwipe(activity) }
+        }
         // Deferred: unregistering inside a callback re-enters onBackCancelled via the progress
         // animator.
         decor.post(::syncRegistration)
