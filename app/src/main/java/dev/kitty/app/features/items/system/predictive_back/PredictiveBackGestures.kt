@@ -656,7 +656,10 @@ object PredictiveBackGestures : SwitchFeature() {
     fun readyStandardSwipeLayout(activity: Activity): SwipeBackLayout? {
         if (!isStandardSwipeTarget(activity) || !areStandardConsumersIdle(activity)) return null
         val layout = activitySwipeLayout(activity) ?: return null
-        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
+        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) {
+            runCatching { fieldSwipeBackGestureEnabled.field.setBoolean(layout, true) }
+            if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
+        }
         if (!layout.isAttachedToWindow || !layout.isShown) return null
         if (layout.targetContentView.left != 0) return null
         if (activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false)
