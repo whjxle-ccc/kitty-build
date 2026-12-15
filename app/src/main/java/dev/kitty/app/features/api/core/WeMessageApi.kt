@@ -9,7 +9,6 @@ import android.os.Parcel
 import android.os.SystemClock
 import androidx.core.graphics.scale
 import com.tencent.mm.api.IEmojiInfo
-import com.tencent.mm.opensdk.modelmsg.WXEmojiObject
 import com.tencent.mm.opensdk.modelmsg.WXFileObject
 import com.tencent.mm.opensdk.modelmsg.WXMediaMessage
 import com.tencent.mm.opensdk.modelmsg.WXMiniProgramObject
@@ -1362,8 +1361,14 @@ object WeMessageApi : ApiFeature() {
                 if (thumbnail !== bitmap) thumbnail.recycle()
                 bitmap.recycle()
             }
+            val emojiObject =
+                Class.forName(
+                    "com.tencent.mm.opensdk.modelmsg.WXEmojiObject",
+                    true,
+                    WXMediaMessage::class.java.classLoader,
+                ).createInstance(source.absolutePathString()) as WXMediaMessage.IMediaObject
             val message = WXMediaMessage().apply {
-                mediaObject = WXEmojiObject(source.absolutePathString())
+                mediaObject = emojiObject
                 this.thumbData = thumbData
             }
             // This entry constructs a new host content object and sets both source fields directly.
