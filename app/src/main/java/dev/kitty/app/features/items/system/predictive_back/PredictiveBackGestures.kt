@@ -719,8 +719,11 @@ object PredictiveBackGestures : SwitchFeature() {
         if (isUiPageFragmentActivity(activity)) {
             if (uiPageFragmentCount(activity) > 1) return null
             val swipeBackEnabled =
-                activity.reflekt().firstMethod { name = "isSupportNavigationSwipeBack"; parameters() }
-                    .invoke() as Boolean
+                activity.reflekt().firstMethod {
+                    name = "isSupportNavigationSwipeBack"
+                    parameters()
+                    superclass()
+                }.invoke() as Boolean
             if (!swipeBackEnabled) return null
         }
         val layout = activitySwipeLayout(activity) ?: return null
