@@ -2832,7 +2832,12 @@ object WeMessageApi : ApiFeature() {
             }
             destination
         } catch (error: Exception) {
-            if (logFailure) WeLogger.e(TAG, "decodeStickerToFile failed for md5=$md5", error)
+            if (logFailure) {
+                WeLogger.w(
+                    TAG,
+                    "sticker decode failed for md5=$md5: ${error.javaClass.simpleName}: ${error.message}",
+                )
+            }
             null
         } finally {
             temporary?.deleteIfExists()
@@ -2853,7 +2858,12 @@ object WeMessageApi : ApiFeature() {
         startStickerLoad(md5)
         do {
             if (SystemClock.elapsedRealtime() >= deadlineElapsedRealtime) {
-                WeLogger.w(TAG, "notification sticker was not ready before deadline: $md5")
+                // Keep the final decoder error visible; a missing file and a decoder failure
+                // require different fixes and must not both look like a download timeout.
+                decodeStickerToFile(md5, destination, logFailure = true)?.let {
+                    return NotificationMediaFile(it, detectImageMime(it)!!)
+                }
+                WeLogger.w(TAG, "sticker media was not ready before deadline: $md5")
                 return null
             }
             decodeStickerToFile(md5, destination, logFailure = false)?.let {

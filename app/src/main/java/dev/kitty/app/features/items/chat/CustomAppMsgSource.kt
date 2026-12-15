@@ -45,6 +45,7 @@ import dev.kitty.app.ui.utils.ExtensionIcon
 import dev.kitty.app.ui.utils.ListItem
 import dev.kitty.app.ui.utils.showComposeDialog
 import dev.kitty.app.utils.HookParam
+import dev.kitty.app.utils.captureOriginalMethod
 import dev.kitty.app.utils.reflection.BString
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.serialization.XmlUtils.extractXmlTag
@@ -435,11 +436,16 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
         val sourceId = appId
         val sourceName = appName
-        // Download/decryption can take time; never block WeChat's panel on the main thread.
+        val originalSend = captureOriginalMethod()
+        // Keep the original EmojiInfo, MsgInfo and callbacks for a failed source send.
+        // Reconstructing a send from MD5 alone loses host state for uncached/pack stickers.
         CoroutineScope(Dispatchers.IO).launch {
             if (!WeMessageApi.sendStickerAppMsgByMd5(toUser, md5, sourceId, sourceName)) {
-                WeLogger.w(TAG, "sticker source send failed; falling back to native emoji: md5=$md5")
-                WeMessageApi.sendEmojiByMd5(toUser, md5)
+                WeLogger.w(TAG, "sticker source send failed; resuming original emoji send: md5=$md5")
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    runCatching { originalSend() }
+                        .onFailure { WeLogger.e(TAG, "original emoji send failed: md5=$md5", it) }
+                }
             }
         }
         result = null
@@ -757,8 +763,14 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val target = msgInfo.talker
         val stickerMd5 =
             if (content.contains("<appmsg")) {
-                extractXmlTag(content, "emoticonmd5")
-                    .takeIf { extractXmlTag(content, "type") == "8" && it.length == 32 }
+                val appMsgType = extractXmlTag(content, "type").trim()
+                if (appMsgType == "8") {
+                    extractXmlTag(content, "emoticonmd5")
+                        .takeIf { it.length == 32 }
+                        ?: AppMsgSourceOverride.stickerMd5(content)
+                } else {
+                    null
+                }
             } else {
                 msgInfo.stickerMd5 ?: AppMsgSourceOverride.stickerMd5(content)
             }
@@ -769,8 +781,10 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         )
 
         return when {
-            stickerMd5 != null && !content.contains("<img") ->
-                WeMessageApi.sendStickerAppMsgByMd5(target, stickerMd5, appId, appName)
+            stickerMd5 != null && !content.contains("<img") -> {
+                val sent = WeMessageApi.sendStickerAppMsgByMd5(target, stickerMd5, appId, appName)
+                sent || WeMessageApi.sendEmojiByMd5(target, stickerMd5)
+            }
 
             content.contains("<appmsg") ->
                 WeMessageApi.sendXmlAppMsg(

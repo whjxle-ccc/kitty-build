@@ -3,6 +3,7 @@ package dev.kitty.app.features.items.chat
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Exposure_plus_1
 import dev.kitty.app.R
+import dev.kitty.app.features.api.core.AppMsgSourceOverride
 import dev.kitty.app.features.api.core.WeMessageApi
 import dev.kitty.app.features.api.core.WeServiceApi
 import dev.kitty.app.features.api.core.models.MessageInfo
@@ -14,6 +15,7 @@ import dev.kitty.app.i18n.localizedString
 import dev.kitty.app.ui.utils.ExposurePlus1Icon
 import dev.kitty.app.utils.AudioUtils
 import dev.kitty.app.utils.WeLogger
+import dev.kitty.app.utils.serialization.XmlUtils
 import dev.kitty.app.utils.android.showToastSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,9 +105,21 @@ object RepeatMessages : SwitchFeature(), WeChatMessageContextMenuApi.IMenuItemsP
             // Links, mini programs and files carry an <appmsg> document; replaying it is the same
             // path WeChat uses when the message is forwarded.
             MessageType.APP -> {
-                val sent = WeMessageApi.sendXmlAppMsg(msgInfo.talker, msgInfo.actualContent)
-                WeLogger.i(TAG, "repeat xml message: type=${msgInfo.typeCode} accepted=$sent")
-                sent
+                val stickerMd5 =
+                    if (XmlUtils.extractXmlTag(msgInfo.actualContent, "type").trim() == "8") {
+                        AppMsgSourceOverride.stickerMd5(msgInfo.actualContent)
+                    } else {
+                        null
+                    }
+                if (stickerMd5 != null) {
+                    val sent = WeMessageApi.sendEmojiByMd5(msgInfo.talker, stickerMd5)
+                    WeLogger.i(TAG, "repeat appmsg sticker: md5=$stickerMd5 accepted=$sent")
+                    sent
+                } else {
+                    val sent = WeMessageApi.sendXmlAppMsg(msgInfo.talker, msgInfo.actualContent)
+                    WeLogger.i(TAG, "repeat xml message: type=${msgInfo.typeCode} accepted=$sent")
+                    sent
+                }
             }
 
             // Locations and cards put a <msg> document here, not an <appmsg> one. Sending it through
