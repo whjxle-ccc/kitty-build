@@ -104,6 +104,8 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
     private const val MALL_INDEX_UI = "com.tencent.mm.plugin.mall.ui.MallIndexUIv2"
     private const val WALLET_OFFLINE_UI = "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
+    private const val UI_PAGE_FRAGMENT_ACTIVITY = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+    private const val FR_LIFE_CONTROLLER = "com.tencent.kinda.framework.widget.base.FrLifeController"
 
     private const val MALL_PRIME_TICKS = 180
     private const val MALL_PRIME_STEP_MS = 50L
@@ -463,6 +465,7 @@ object PredictiveBackGestures : SwitchFeature() {
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
+        if (className == UI_PAGE_FRAGMENT_ACTIVITY) return HostKind.STANDARD
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
         // consuming (panels, voice input, multi-select), so the `declaresBackHandler` check below
         // would keep it legacy and it would never preview the page underneath.
@@ -490,6 +493,7 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private val controllers = WeakHashMap<Activity, PredictiveBackController>()
     private val mallSwipePrimed = WeakHashMap<Activity, Boolean>()
+    private val mallSwipePriming = WeakHashMap<Activity, Boolean>()
     private val multiTaskUics = WeakHashMap<Activity, Any>()
     private val chatbotUics = WeakHashMap<Activity, Any>()
     private val uicHandlesBack = HashMap<Class<*>, Boolean>()
@@ -651,6 +655,7 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasWalletBackConsumer(activity)
 
     fun isStandardBackIdle(activity: Activity): Boolean {
+        if (isUiPageFragmentActivity(activity) && uiPageFragmentCount(activity) > 1) return false
         if (!isStandardSwipeTarget(activity)) return areStandardConsumersIdle(activity)
         if (isActivitySwipeSettling(activity)) return true
         if (!areMallSwipeConsumersIdle(activity)) return false
@@ -658,13 +663,13 @@ object PredictiveBackGestures : SwitchFeature() {
     }
 
     fun markMallSwipeCaptureRejected(activity: Activity) {
-        if (!isStandardSwipeTarget(activity)) return
+        if (!isMallSwipeTarget(activity)) return
         mallSwipePrimed[activity] = false
         WeLogger.d(TAG, "${activity.javaClass.simpleName} native swipe capture rejected; re-prime queued")
     }
 
     fun reprimeMallSwipe(activity: Activity) {
-        if (!activity.isFinishing && isStandardSwipeTarget(activity)) primeStandardSwipe(activity)
+        if (!activity.isFinishing && isMallSwipeTarget(activity)) primeStandardSwipe(activity)
     }
 
     private fun areMallSwipeConsumersIdle(activity: Activity): Boolean =
@@ -675,6 +680,16 @@ object PredictiveBackGestures : SwitchFeature() {
             !isActionBarSearchExpanded(activity) &&
             !hasBackHandlingUic(activity) &&
             !hasEnabledAndroidxBackCallback(activity)
+
+    private fun isUiPageFragmentActivity(activity: Activity): Boolean =
+        activity.javaClass.name == UI_PAGE_FRAGMENT_ACTIVITY
+
+    private fun uiPageFragmentCount(activity: Activity): Int =
+        (activity.reflekt().firstField { type = FR_LIFE_CONTROLLER }.get()!!
+            .reflekt()
+            .firstMethod { name = "getFragmentList"; parameters() }
+            .invoke() as List<*>)
+            .size
 
     private fun hasWalletBackConsumer(activity: Activity): Boolean {
         val confirmMethod =
@@ -691,12 +706,23 @@ object PredictiveBackGestures : SwitchFeature() {
         return keyboard?.isShown == true || confirmMethod.invoke() as Boolean
     }
 
+    fun isMallSwipeTarget(activity: Activity): Boolean = activity.javaClass.name == MALL_INDEX_UI
+
     fun isStandardSwipeTarget(activity: Activity): Boolean =
-        activity.javaClass.name == MALL_INDEX_UI || activity.javaClass.name == WALLET_OFFLINE_UI
+        isMallSwipeTarget(activity) ||
+            activity.javaClass.name == WALLET_OFFLINE_UI ||
+            isUiPageFragmentActivity(activity)
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun readyStandardSwipeLayout(activity: Activity): SwipeBackLayout? {
         if (!isStandardSwipeTarget(activity) || !areMallSwipeConsumersIdle(activity)) return null
+        if (isUiPageFragmentActivity(activity)) {
+            if (uiPageFragmentCount(activity) > 1) return null
+            val swipeBackEnabled =
+                activity.reflekt().firstMethod { name = "isSupportNavigationSwipeBack"; parameters() }
+                    .invoke() as Boolean
+            if (!swipeBackEnabled) return null
+        }
         val layout = activitySwipeLayout(activity) ?: return null
         if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) {
             runCatching { fieldSwipeBackGestureEnabled.field.setBoolean(layout, true) }
@@ -719,7 +745,8 @@ object PredictiveBackGestures : SwitchFeature() {
 
     /** Retry quickly until the visible Mall SwipeBackLayout accepts a native touch stream. */
     private fun primeStandardSwipe(activity: Activity) {
-        mallSwipePrimed[activity] = false
+        if (mallSwipePrimed[activity] == true || mallSwipePriming[activity] == true) return
+        mallSwipePriming[activity] = true
         val decor = activity.window.decorView
         var ticks = 0
         var readinessLogged = false
@@ -728,8 +755,18 @@ object PredictiveBackGestures : SwitchFeature() {
             "${activity.javaClass.simpleName} native swipe prime scheduled: attached=${decor.isAttachedToWindow} " +
                 "laidOut=${decor.isLaidOut} focus=${decor.hasWindowFocus()} layout=${activitySwipeLayout(activity) != null}",
         )
+        fun stop() {
+            mallSwipePriming.remove(activity)
+        }
         fun step() {
-            if (activity.isFinishing) return
+            if (activity.isFinishing || activity.isDestroyed || mallSwipePriming[activity] != true) {
+                stop()
+                return
+            }
+            if (mallSwipePrimed[activity] == true) {
+                stop()
+                return
+            }
             if (ticks++ >= MALL_PRIME_TICKS) {
                 val layout = activitySwipeLayout(activity)
                 WeLogger.d(
@@ -738,6 +775,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         "shown=${layout?.isShown} left=${layout?.targetContentView?.left} " +
                         "enabled=${layout?.let { fieldSwipeBackGestureEnabled.field.getBoolean(it) }}",
                 )
+                stop()
                 return
             }
             if (!decor.isAttachedToWindow || !decor.isLaidOut || !decor.hasWindowFocus()) {
@@ -761,6 +799,7 @@ object PredictiveBackGestures : SwitchFeature() {
                     primed.cancel()
                     mallSwipePrimed[activity] = true
                     WeLogger.d(TAG, "primed ${activity.javaClass.simpleName} native swipe after $ticks attempts")
+                    stop()
                     return
                 }
             }
@@ -1142,7 +1181,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity).also {
-                            if (isStandardSwipeTarget(activity)) primeStandardSwipe(activity)
+                            if (isMallSwipeTarget(activity)) primeStandardSwipe(activity)
                         }
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
                     }
@@ -1160,6 +1199,7 @@ object PredictiveBackGestures : SwitchFeature() {
                 val activity = thisObject as Activity
                 controllers.remove(activity)?.detach()
                 mallSwipePrimed.remove(activity)
+                mallSwipePriming.remove(activity)
             }
 
         MULTITASK_UIC.toClass()

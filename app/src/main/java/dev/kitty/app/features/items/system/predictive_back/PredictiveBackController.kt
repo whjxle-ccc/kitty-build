@@ -130,7 +130,7 @@ private constructor(
                     "layout=${layout.width}x${layout.height} content=${layout.targetContentView.width}x${layout.targetContentView.height} " +
                     "left=${layout.targetContentView.left} attached=${layout.isAttachedToWindow} shown=${layout.isShown}",
             )
-            if (PredictiveBackGestures.isStandardSwipeTarget(activity)) {
+            if (PredictiveBackGestures.isMallSwipeTarget(activity)) {
                 PredictiveBackGestures.markMallSwipeCaptureRejected(activity)
                 mallSwipeNeedsReprime = true
             }
@@ -182,7 +182,8 @@ private constructor(
     private fun logCallbackState(needed: Boolean) {
         if (
             activity.javaClass.name == "com.tencent.mm.plugin.mall.ui.MallIndexUIv2" ||
-                activity.javaClass.name == "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
+                activity.javaClass.name == "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI" ||
+                activity.javaClass.name == "com.tencent.mm.framework.app.UIPageFragmentActivity"
         ) {
             WeLogger.d(
                 TAG,
