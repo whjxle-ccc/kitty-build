@@ -714,6 +714,29 @@ object PredictiveBackGestures : SwitchFeature() {
             .invoke() as Boolean
     }
 
+    private fun describeUiPageSwipeBackState(activity: Activity): String {
+        val fragmentController = activity.reflekt().firstField { type = FR_LIFE_CONTROLLER }.get()!!
+        val fragments =
+            fragmentController.reflekt().firstMethod { name = "getFragmentList"; parameters() }.invoke() as List<*>
+        val currentFragment =
+            fragmentController.reflekt().firstMethod { name = "getCurrent"; parameters() }.invoke()
+                ?: return "uiPageSwipe=count=${fragments.size},intent=${activity.intent.getBooleanExtra("key_support_swipe_back", true)},fragment=<null>"
+        val activityAllowsSwipeBack =
+            activity.reflekt().firstMethod {
+                name = "isSupportNavigationSwipeBack"
+                parameters()
+                superclass()
+            }.invoke() as Boolean
+        val fragmentAllowsSwipeBack =
+            currentFragment.reflekt().firstMethod {
+                name = "supportNavigationSwipeBack"
+                parameters()
+                superclass()
+            }.invoke() as Boolean
+        return "uiPageSwipe=count=${fragments.size},intent=${activity.intent.getBooleanExtra("key_support_swipe_back", true)}," +
+            "activity=$activityAllowsSwipeBack,fragment=${currentFragment.javaClass.simpleName}:$fragmentAllowsSwipeBack"
+    }
+
     private fun hasWalletBackConsumer(activity: Activity): Boolean {
         val confirmMethod =
             activity.reflekt().firstMethodOrNull {
@@ -758,7 +781,8 @@ object PredictiveBackGestures : SwitchFeature() {
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
             "androidx=${hasEnabledAndroidxBackCallback(activity)} " +
             "wallet=${hasWalletBackConsumer(activity)} " +
-            "wechatSwipe=${if (isStandardSwipeTarget(activity)) "ready=${readyStandardSwipeLayout(activity) != null},primed=${mallSwipePrimed[activity] == true}" else "n/a"}"
+            "wechatSwipe=${if (isStandardSwipeTarget(activity)) "ready=${readyStandardSwipeLayout(activity) != null},primed=${mallSwipePrimed[activity] == true}" else "n/a"}" +
+            if (isUiPageFragmentActivity(activity)) " ${describeUiPageSwipeBackState(activity)}" else ""
 
     /** Retry quickly until the visible Mall SwipeBackLayout accepts a native touch stream. */
     private fun primeStandardSwipe(activity: Activity) {
@@ -813,7 +837,7 @@ object PredictiveBackGestures : SwitchFeature() {
             if (layout != null) {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
-                    primed.cancel()
+                    primed.abort()
                     mallSwipePrimed[activity] = true
                     WeLogger.d(TAG, "primed ${activity.javaClass.simpleName} native swipe after $ticks attempts")
                     stop()
@@ -964,7 +988,7 @@ object PredictiveBackGestures : SwitchFeature() {
             if (layout != null && layout.targetContentView.left == 0) {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
-                    primed.cancel()
+                    primed.abort()
                     return
                 }
             }

@@ -33,6 +33,9 @@ private constructor(
     val isAttached: Boolean
         get() = layout.isAttachedToWindow
 
+    /** Ends a throwaway probe without asking WeChat to settle a page transition. */
+    fun abort() = end(MotionEvent.ACTION_CANCEL)
+
     /** Slides the chat to [progress] of its width, capped below the engine's 0.99 pop-out. */
     fun moveToProgress(progress: Float) {
         val offset = (progress * content.width).coerceIn(0f, content.width * MAX_OFFSET_FRACTION)

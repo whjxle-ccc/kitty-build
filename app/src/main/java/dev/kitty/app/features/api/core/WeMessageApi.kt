@@ -539,6 +539,21 @@ object WeMessageApi : ApiFeature() {
         paramTypes("java.lang.String")
         usingNumbers(0)
     }
+    private val methodAppInfoSetAppName by methodImgUploadFeatureServiceNewPathProbe.dexMethod(allowFailure = true) {
+        declaredClass {
+            usingEqString("appinfo")
+            usingEqString("appid")
+            usingEqString("version")
+            usingEqString("appname")
+            usingEqString("isforceupdate")
+            usingEqString("messageaction")
+            usingEqString("messageext")
+            usingEqString("mediatagname")
+        }
+        paramTypes("java.lang.String")
+        usingEqString("appname")
+        usingNumbers(0)
+    }
     /** Host send scene class, exposed so a probe can enumerate every constructor overload. */
     val netSceneSendMsgClass get() = classNetSceneSendMsg.clazz
 
@@ -568,6 +583,9 @@ object WeMessageApi : ApiFeature() {
 
     /** `AppInfo.setAppId(String)` on the upload params appinfo object. */
     val appInfoSetAppIdTarget get() = methodAppInfoSetAppId
+
+    /** Optional `AppInfo.setAppName(String)` on upload params; absent on some host paths. */
+    val appInfoSetAppNameTarget get() = methodAppInfoSetAppName
 
     private val legacyImageUpload =
         dexGroup(whenAbsent = { methodImgUploadFeatureServiceNewPathProbe })
@@ -1557,7 +1575,8 @@ object WeMessageApi : ApiFeature() {
         val sourceAppName =
             AppMsgSourceOverride.appName
                 .takeIf {
-                    AppMsgSourceOverride.enabled && sourceAppId == AppMsgSourceOverride.appId
+                    AppMsgSourceOverride.enabled &&
+                        sourceAppId == AppMsgSourceOverride.appId.takeIf(String::isNotBlank)
                 }
                 .orEmpty()
 
@@ -1568,25 +1587,27 @@ object WeMessageApi : ApiFeature() {
                 paramsClass.reflekt().firstField { type { !it.isBuiltin } }.self.type
             val crossParams = crossParamsClass.createInstance()
 
-            if (sourceAppId != null) {
+            if (sourceAppId != null || sourceAppName.isNotBlank()) {
                 val appInfoClass = methodAppInfoSetAppId.method.declaringClass
                 val appInfo = appInfoClass.createInstance()
-                methodAppInfoSetAppId.method.invoke(appInfo, sourceAppId)
+                if (sourceAppId != null) methodAppInfoSetAppId.method.invoke(appInfo, sourceAppId)
+                if (sourceAppName.isNotBlank()) {
+                    if (methodAppInfoSetAppName.isFound) {
+                        methodAppInfoSetAppName.method.invoke(appInfo, sourceAppName)
+                    } else {
+                        WeLogger.w(
+                            TAG,
+                            "image appinfo: host upload params has no appname setter; " +
+                                "custom label is unavailable on this path",
+                        )
+                    }
+                }
                 crossParams
                     .reflekt()
                     .firstField {
                         type = appInfoClass
                     }
                     .set(appInfo)
-                if (sourceAppName.isNotBlank()) {
-                    // The upload-params appinfo object only exposes an appid setter here, so the
-                    // label falls back to the host's own lookup for that appid.
-                    WeLogger.w(
-                        TAG,
-                        "image appinfo: new upload path carries appid=$sourceAppId only, " +
-                            "custom appname \"$sourceAppName\" is not settable on this path",
-                    )
-                }
             }
 
             val params = paramsClass.createInstance(md5, 1, WeApi.selfWxId, toUser, crossParams)
@@ -1597,11 +1618,11 @@ object WeMessageApi : ApiFeature() {
         } else {
             val xml: String?
             val wxId = WeApi.selfWxId
-            if (sourceAppId != null) {
+            if (sourceAppId != null || sourceAppName.isNotBlank()) {
                 val json = JSONObject()
                 val json2 = JSONObject()
                 val json3 = JSONObject()
-                json3.put("appid", sourceAppId)
+                if (sourceAppId != null) json3.put("appid", sourceAppId)
                 if (sourceAppName.isNotBlank()) {
                     json3.put("version", IMAGE_APPINFO_VERSION)
                     json3.put("appname", sourceAppName)
@@ -1612,7 +1633,7 @@ object WeMessageApi : ApiFeature() {
                 xml = converter.toString()
                 WeLogger.i(
                     TAG,
-                    "image appinfo xml: appid=$sourceAppId, " +
+                    "image appinfo xml: appid=${sourceAppId ?: "<unchanged>"}, " +
                         "appname=${sourceAppName.ifBlank { "<host lookup>" }}",
                 )
             } else {

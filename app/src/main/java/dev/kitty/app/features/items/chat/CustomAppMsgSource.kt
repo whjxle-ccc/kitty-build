@@ -191,10 +191,11 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         if (!AppMsgSourceOverride.enabled) return
 
         val id = AppMsgSourceOverride.appId
-        if (id.isBlank()) return
+        val name = AppMsgSourceOverride.appName
+        if (id.isBlank() && name.isBlank()) return
         val crossParams = args.getOrNull(4) ?: return
         attachAppInfo(crossParams, id)
-        WeLogger.i(TAG, "tagged image task ctor: appId=$id, appName=${AppMsgSourceOverride.appName}")
+        WeLogger.i(TAG, "tagged image task ctor: appId=${id.ifBlank { "<unchanged>" }}, appName=$name")
     }
 
     /**
@@ -507,7 +508,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
      */
     private fun HookParam.tagHostEmojiSend() {
         if (AppMsgSourceOverride.ownSend.get()) return
-        if (!AppMsgSourceOverride.enabled) return
+        if (!AppMsgSourceOverride.enabled || !stickerShell) return
 
         val toUser = (args[0] as? CharSequence)?.toString() ?: return
         val emoji = args[1] ?: return
@@ -532,7 +533,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         WeLogger.i(TAG, "image send entry: args=[$shape]")
         if (!AppMsgSourceOverride.enabled) return
         val id = AppMsgSourceOverride.appId
-        if (id.isBlank()) return
+        if (id.isBlank() && AppMsgSourceOverride.appName.isBlank()) return
         args.forEachIndexed { index, argument ->
             if (argument == null) return@forEachIndexed
             if (attachAppInfoDeep(argument, id, 2)) {
@@ -572,8 +573,17 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     private fun attachAppInfo(crossParams: Any, id: String) {
         val appInfoClass = WeMessageApi.appInfoSetAppIdTarget.method.declaringClass
-        val appInfo = appInfoClass.createInstance()
-        WeMessageApi.appInfoSetAppIdTarget.method.invoke(appInfo, id)
+        val appInfo =
+            crossParams.reflekt().firstFieldOrNull { type = appInfoClass }?.get()
+                ?: appInfoClass.createInstance()
+        if (id.isNotBlank()) WeMessageApi.appInfoSetAppIdTarget.method.invoke(appInfo, id)
+        if (appName.isNotBlank()) {
+            if (WeMessageApi.appInfoSetAppNameTarget.isFound) {
+                WeMessageApi.appInfoSetAppNameTarget.method.invoke(appInfo, appName)
+            } else {
+                WeLogger.w(TAG, "image appinfo: host upload params has no appname setter")
+            }
+        }
         crossParams.reflekt().firstField { type = appInfoClass }.set(appInfo)
     }
 
@@ -581,7 +591,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private fun HookParam.tagImageScene() {
         if (!AppMsgSourceOverride.enabled) return
         val id = appId
-        if (id.isBlank()) return
+        if (id.isBlank() && appName.isBlank()) return
         val current = args.getOrNull(7) as? String
         WeLogger.i(TAG, "image upload ctor: appinfo=${current?.take(80) ?: "<null>"}")
         args[7] = AppMsgSourceOverride.rewrite(current.orEmpty(), id, appName)
@@ -647,13 +657,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private fun HookParam.tagHostImage() {
         if (!AppMsgSourceOverride.enabled) return
         val id = AppMsgSourceOverride.appId
-        if (id.isBlank()) return
+        if (id.isBlank() && AppMsgSourceOverride.appName.isBlank()) return
 
         val params = args[0] ?: return
         val crossParams =
             params.javaClass.reflekt().firstField { type { !it.isBuiltin } }.get() ?: return
         attachAppInfo(crossParams, id)
-        WeLogger.i(TAG, "tagged host image send: appId=$id")
+        WeLogger.i(TAG, "tagged host image send: appId=${id.ifBlank { "<unchanged>" }}, appName=$appName")
     }
 
     override fun onClick(context: ComponentActivity) {
@@ -874,8 +884,14 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 if (md5 == null) {
                     WeLogger.w(TAG, "resend: message has no sticker md5 and no appmsg body")
                     false
+                } else if (stickerShell) {
+                    WeLogger.i(TAG, "resend sticker as appmsg shell: md5=$md5")
+                    WeMessageApi.sendXmlAppMsg(
+                        target,
+                        AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
+                    )
                 } else {
-                    WeLogger.i(TAG, "resend sticker via emoji service (no tail): md5=$md5")
+                    WeLogger.i(TAG, "resend sticker natively without appmsg shell: md5=$md5")
                     WeMessageApi.sendEmojiByMd5(target, md5)
                 }
             }
