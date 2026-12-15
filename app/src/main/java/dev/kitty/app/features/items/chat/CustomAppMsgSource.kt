@@ -47,6 +47,7 @@ import dev.kitty.app.ui.utils.showComposeDialog
 import dev.kitty.app.utils.HookParam
 import dev.kitty.app.utils.reflection.BString
 import dev.kitty.app.utils.WeLogger
+import dev.kitty.app.utils.serialization.XmlUtils.extractXmlTag
 import dev.kitty.app.utils.android.showToastSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,8 +87,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     private var autoApply by prefOption("chat_custom_source_auto_apply", true)
 
-    /** Rewrite an outgoing sticker row into an appmsg shell so it can carry a tail. */
-    private var stickerShell by prefOption("chat_custom_source_sticker_shell_v2", false)
+    /** Add the configured source to proactively sent stickers and WeChat's sticker panel. */
+    private var stickerSourceSend by prefOption("chat_custom_source_sticker_shell_v2", false)
 
     /** Debug switch: install one logging hook per emoji-service candidate method. */
     private var probeMethods by prefOption("chat_custom_source_probe", false)
@@ -103,13 +104,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     override fun onDisable() {
         WeChatMessageContextMenuApi.removeProvider(this)
         AppMsgSourceOverride.enabled = false
-        AppMsgSourceOverride.stickerShellEnabled = false
+        AppMsgSourceOverride.stickerSourceSendEnabled = false
     }
 
     private fun pushOverride() {
         AppMsgSourceOverride.appId = appId
         AppMsgSourceOverride.appName = appName
-        AppMsgSourceOverride.stickerShellEnabled = stickerShell
+        AppMsgSourceOverride.stickerSourceSendEnabled = stickerSourceSend
         AppMsgSourceOverride.enabled = autoApply && (appId.isNotBlank() || appName.isNotBlank())
     }
 
@@ -413,13 +414,14 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     }
 
     /**
-     * Sticker panel sends call the host emoji service directly and never touch an appmsg document,
-     * so the only way to give them a tail is to replace the send: build the appmsg shell from the
-     * sticker's md5, send that instead, and skip the original call.
+     * Sticker panel sends call the host emoji service directly and have no source app. When the
+     * dedicated media-source switch is enabled, route them through WeChat's native appmsg sender.
      */
     private fun HookParam.tagHostEmojiSend() {
         if (AppMsgSourceOverride.ownSend.get()) return
-        if (!AppMsgSourceOverride.enabled || !stickerShell) return
+        if (!AppMsgSourceOverride.stickerSourceSendEnabled ||
+            (appId.isBlank() && appName.isBlank())
+        ) return
 
         val toUser = (args[0] as? CharSequence)?.toString() ?: return
         val emoji = args[1] ?: return
@@ -431,10 +433,16 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         if (md5.length != 32) return
         if (appId.isBlank() && appName.isBlank()) return
 
-        WeLogger.i(TAG, "host emoji send replaced with native appmsg: md5=$md5, to=$toUser")
-        if (WeMessageApi.sendStickerAppMsgByMd5(toUser, md5, appId, appName)) {
-            result = null
+        val sourceId = appId
+        val sourceName = appName
+        // Download/decryption can take time; never block WeChat's panel on the main thread.
+        CoroutineScope(Dispatchers.IO).launch {
+            if (!WeMessageApi.sendStickerAppMsgByMd5(toUser, md5, sourceId, sourceName)) {
+                WeLogger.w(TAG, "sticker source send failed; falling back to native emoji: md5=$md5")
+                WeMessageApi.sendEmojiByMd5(toUser, md5)
+            }
         }
+        result = null
     }
 
     /** Diagnostic for the host image dispatcher: logs the argument shape once per send. */
@@ -561,7 +569,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
             var appIdInput by remember { mutableStateOf(appId) }
             var appNameInput by remember { mutableStateOf(appName) }
             var autoApplyInput by remember { mutableStateOf(autoApply) }
-            var stickerShellInput by remember { mutableStateOf(stickerShell) }
+            var stickerSourceSendInput by remember { mutableStateOf(stickerSourceSend) }
 
             AlertDialogContent(
                 title = { Text(stringResource(R.string.chat_custom_source_title)) },
@@ -600,8 +608,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             title = stringResource(R.string.chat_custom_source_sticker_shell),
                             description =
                                 stringResource(R.string.chat_custom_source_sticker_shell_summary),
-                            checked = stickerShellInput,
-                            onCheckedChange = { stickerShellInput = it },
+                            checked = stickerSourceSendInput,
+                            onCheckedChange = { stickerSourceSendInput = it },
                         )
 
                         SwitchWidget(
@@ -634,7 +642,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                             appId = appIdInput.trim()
                             appName = appNameInput.trim()
                             autoApply = autoApplyInput
-                            stickerShell = stickerShellInput
+                            stickerSourceSend = stickerSourceSendInput
                             pushOverride()
                             WeLogger.i(
                                 TAG,
@@ -735,7 +743,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val content = msgInfo.actualContent
         return content.contains("<appmsg") ||
             content.contains("<img") ||
-            msgInfo.stickerMd5 != null
+            msgInfo.stickerMd5 != null ||
+            AppMsgSourceOverride.stickerMd5(content) != null
     }
 
     private fun resend(msgInfo: MessageInfo): Boolean {
@@ -746,6 +755,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
         val content = msgInfo.actualContent
         val target = msgInfo.talker
+        val stickerMd5 =
+            if (content.contains("<appmsg")) {
+                extractXmlTag(content, "emoticonmd5")
+                    .takeIf { extractXmlTag(content, "type") == "8" && it.length == 32 }
+            } else {
+                msgInfo.stickerMd5 ?: AppMsgSourceOverride.stickerMd5(content)
+            }
         WeLogger.i(
             TAG,
             "resend with custom source: appId=${appId.ifBlank { "<unchanged>" }}, " +
@@ -753,6 +769,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         )
 
         return when {
+            stickerMd5 != null && !content.contains("<img") ->
+                WeMessageApi.sendStickerAppMsgByMd5(target, stickerMd5, appId, appName)
+
             content.contains("<appmsg") ->
                 WeMessageApi.sendXmlAppMsg(
                     target,

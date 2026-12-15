@@ -22,7 +22,7 @@ object AppMsgSourceOverride {
     /** Set by the owning feature; false leaves every outgoing document untouched. */
     @Volatile var enabled: Boolean = false
 
-    @Volatile var stickerShellEnabled: Boolean = false
+    @Volatile var stickerSourceSendEnabled: Boolean = false
 
     /**
      * Marks "this send came from Kitty itself". The sticker hook reacts to the host's own emoji

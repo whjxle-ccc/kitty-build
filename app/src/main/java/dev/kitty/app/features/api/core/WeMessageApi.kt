@@ -9,6 +9,7 @@ import android.os.Parcel
 import android.os.SystemClock
 import androidx.core.graphics.scale
 import com.tencent.mm.api.IEmojiInfo
+import com.tencent.mm.opensdk.modelmsg.WXEmojiObject
 import com.tencent.mm.opensdk.modelmsg.WXFileObject
 import com.tencent.mm.opensdk.modelmsg.WXMediaMessage
 import com.tencent.mm.opensdk.modelmsg.WXMiniProgramObject
@@ -1143,6 +1144,18 @@ object WeMessageApi : ApiFeature() {
                     "reserved4=${emojiThumb.intField("field_reserved4")}",
             )
 
+            if (AppMsgSourceOverride.stickerSourceSendEnabled &&
+                (AppMsgSourceOverride.appId.isNotBlank() || AppMsgSourceOverride.appName.isNotBlank())
+            ) {
+                WeLogger.i(TAG, "sending imported sticker with configured source: md5=$md5, to=$toUser")
+                return sendStickerAppMsgByMd5(
+                    toUser,
+                    md5,
+                    AppMsgSourceOverride.appId,
+                    AppMsgSourceOverride.appName,
+                ) || sendEmojiByMd5(toUser, md5)
+            }
+
             val sendMethod =
                 WeServiceApi.emojiMgrImpl.reflekt().firstMethod {
                     parameters {
@@ -1302,47 +1315,74 @@ object WeMessageApi : ApiFeature() {
             returnType = void
         }
     }
-    private val methodParseStickerAppMsg by dexMethod {
-        declaredClass = classAppMessage.data.name
-        modifiers = Modifier.PUBLIC or Modifier.STATIC
-        paramTypes("java.lang.String")
-        returnType = classAppMessage.data.name
-        usingEqStrings("MicroMsg.AppMessage", "parse amessage xml failed")
-    }
-
-    private val methodSendStickerAsAppMsg by dexMethod {
-        declaredClass {
-            usingEqStrings("MicroMsg.ChattingEditModeLogic", "sendAppMsgEmoji Fail cause there is no thumb")
-        }
-        modifiers = Modifier.STATIC
-        paramTypes("com.tencent.mm.storage.emotion.EmojiInfo", "java.lang.String", classAppMessage.data.name)
-        returnType = "void"
-        usingEqString("sendAppMsgEmoji Fail cause there is no thumb")
-    }
-
+    /** Decode encrypted/WXGF stickers before sharing; the host send mutates a fresh appmsg object. */
     fun sendStickerAppMsgByMd5(
         toUser: String,
         md5: String,
         appId: String,
         appName: String,
     ): Boolean {
+        var retained: Path? = null
+        var submitted = false
         return try {
-            val emojiInfo = WeServiceApi.getEmojiInfoByMd5(md5)
-            val sourceXml =
-                AppMsgSourceOverride.rewrite(
-                    "<msg><appmsg><type>8</type></appmsg>" +
-                        "<appinfo><version>1</version><appid></appid><appname></appname></appinfo></msg>",
-                    appId,
-                    appName,
-                )
-            val content = methodParseStickerAppMsg.method.invoke(null, sourceXml)
-                ?: error("failed to parse sticker source appmsg")
-            methodSendStickerAsAppMsg.method.invoke(null, emojiInfo, toUser, content)
-            WeLogger.i(TAG, "sticker appmsg task submitted: md5=$md5, appId=$appId, appName=$appName")
-            true
+            cleanupStickerSendCache()
+            val decodedPath = createStickerSendTemp("media")
+            retained = decodedPath
+            val media =
+                materializeNotificationSticker(
+                    md5,
+                    decodedPath,
+                    SystemClock.elapsedRealtime() + 15_000L,
+                    wait = true,
+                ) ?: error("sticker media is not ready: $md5")
+            val source = createStickerSendTemp(extensionForImageMime(media.mimeType))
+            media.path.moveReplacing(source)
+            retained = source
+            // WXGF conversion can change the content hash. Register the actual upload bytes so
+            // appmsg's emoticonmd5 matches the decoded media, rather than the encrypted source.
+            val uploadMd5 = WeServiceApi.processEmojiPath(source.absolutePathString())
+            WeServiceApi.saveEmojiThumb(uploadMd5)
+
+            // n3.h reads EmojiInfo's raw on-disk path, which can still be encrypted or WXGF.
+            // Build the thumbnail from the decoded bytes and retain the file for async upload.
+            val bitmap = BitmapFactory.decodeFile(source.absolutePathString())
+                ?: error("failed to decode sticker thumbnail: $md5")
+            val edge = 80 // Even an uncompressed RGBA thumbnail stays below the SDK's 32 KiB limit.
+            val ratio = minOf(1f, edge.toFloat() / maxOf(bitmap.width, bitmap.height))
+            val thumbnail = bitmap.scale(
+                maxOf(1, (bitmap.width * ratio).toInt()),
+                maxOf(1, (bitmap.height * ratio).toInt()),
+            )
+            val thumbData = try {
+                ByteArrayOutputStream().use { stream ->
+                    check(thumbnail.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                    stream.toByteArray()
+                }
+            } finally {
+                if (thumbnail !== bitmap) thumbnail.recycle()
+                bitmap.recycle()
+            }
+            val message = WXMediaMessage().apply {
+                mediaObject = WXEmojiObject(source.absolutePathString())
+                this.thumbData = thumbData
+            }
+            // This entry constructs a new host content object and sets both source fields directly.
+            // XML parsing caches a mutable object and reads appid from the appmsg attribute only.
+            val status = methodShareFile.method.invoke(
+                null, message, appId, appName, toUser, 1, uploadMd5,
+            ) as Int
+            submitted = status >= 0
+            WeLogger.i(
+                TAG,
+                "sticker source send: md5=$md5, uploadMd5=$uploadMd5, status=$status, " +
+                    "bytes=${source.fileSize()}, thumb=${thumbData.size}, appId=$appId, appName=$appName",
+            )
+            submitted
         } catch (e: Throwable) {
             WeLogger.e(TAG, "failed to send sticker as appmsg", e)
             false
+        } finally {
+            if (!submitted) retained?.deleteIfExists()
         }
     }
 

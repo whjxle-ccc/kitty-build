@@ -181,7 +181,7 @@ object WeChatService {
         val isMd5 = emojiPathOrMd5.length == 32 && emojiPathOrMd5.all { it.isLetterOrDigit() }
         val ok =
             if (isMd5) {
-                if (AppMsgSourceOverride.stickerShellEnabled &&
+                if (AppMsgSourceOverride.stickerSourceSendEnabled &&
                     (AppMsgSourceOverride.appId.isNotBlank() || AppMsgSourceOverride.appName.isNotBlank())
                 ) {
                     WeMessageApi.sendStickerAppMsgByMd5(
