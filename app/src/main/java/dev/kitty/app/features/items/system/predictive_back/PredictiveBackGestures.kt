@@ -693,6 +693,7 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun uiPageSwipeBackAllowed(activity: Activity): Boolean {
         if (uiPageFragmentCount(activity) != 1) return false
+        if (!activity.intent.getBooleanExtra("key_support_swipe_back", true)) return false
         val activityAllowsSwipeBack =
             activity.reflekt().firstMethod {
                 name = "isSupportNavigationSwipeBack"
