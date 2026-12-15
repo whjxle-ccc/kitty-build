@@ -692,15 +692,12 @@ object PredictiveBackGestures : SwitchFeature() {
             .size
 
     private fun uiPageSwipeBackAllowed(activity: Activity): Boolean {
+        // Kinda publishes its route-level opt-ins separately: the Activity intent and the current
+        // IUIPage's enableInteractivePop(). UIPageFragmentActivity's @kc5/a class mask includes the
+        // host's generic no-swipe bit, so isSupportNavigationSwipeBack() is false even on this route.
+        // The two route-level opt-ins are the authoritative checks for this dynamic page.
         if (uiPageFragmentCount(activity) != 1) return false
         if (!activity.intent.getBooleanExtra("key_support_swipe_back", true)) return false
-        val activityAllowsSwipeBack =
-            activity.reflekt().firstMethod {
-                name = "isSupportNavigationSwipeBack"
-                parameters()
-                superclass()
-            }.invoke() as Boolean
-        if (!activityAllowsSwipeBack) return false
         val fragmentController = activity.reflekt().firstField { type = FR_LIFE_CONTROLLER }.get()!!
         val currentFragment =
             fragmentController.reflekt().firstMethod { name = "getCurrent"; parameters() }.invoke()!!
@@ -837,7 +834,7 @@ object PredictiveBackGestures : SwitchFeature() {
             if (layout != null) {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
-                    primed.abort()
+                    primed.finishProbe()
                     mallSwipePrimed[activity] = true
                     WeLogger.d(TAG, "primed ${activity.javaClass.simpleName} native swipe after $ticks attempts")
                     stop()
@@ -988,7 +985,7 @@ object PredictiveBackGestures : SwitchFeature() {
             if (layout != null && layout.targetContentView.left == 0) {
                 val primed = ChatSwipeDriver.start(layout, layout.targetContentView)
                 if (primed != null) {
-                    primed.abort()
+                    primed.finishProbe()
                     return
                 }
             }

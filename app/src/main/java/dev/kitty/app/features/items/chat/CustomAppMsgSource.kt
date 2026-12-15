@@ -71,13 +71,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     private const val MENU_ID = 777009
 
-    /** Message type of an appmsg row. */
-    private const val APPMSG_TYPE = 49
-
-    /** appmsg content type of a sticker. */
-    private const val APPMSG_TYPE_STICKER = 8
-
+    /** Maximum number of probe hits to log. */
     private const val MAX_PROBES = 40
+
 
     /** Message types that carry a sticker: plain sticker and the sogou variant. */
     private val STICKER_TYPES = setOf(47, 1048625)
@@ -107,11 +103,13 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     override fun onDisable() {
         WeChatMessageContextMenuApi.removeProvider(this)
         AppMsgSourceOverride.enabled = false
+        AppMsgSourceOverride.stickerShellEnabled = false
     }
 
     private fun pushOverride() {
         AppMsgSourceOverride.appId = appId
         AppMsgSourceOverride.appName = appName
+        AppMsgSourceOverride.stickerShellEnabled = stickerShell
         AppMsgSourceOverride.enabled = autoApply && (appId.isNotBlank() || appName.isNotBlank())
     }
 
@@ -150,7 +148,6 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 .start()
         }
         WeMessageApi.msgInfoInsertTarget.hookBefore { tagInsertedMessage() }
-        installStorageRewrite()
         if (WeMessageApi.imageSendEntryTarget.isFound) {
             WeMessageApi.imageSendEntryTarget.hookBefore { tagImageSendEntry() }
         }
@@ -172,7 +169,6 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         if (!content.startsWith("<msg")) return
         WeLogger.i(TAG, "send msg ctor: ${content.take(160)}")
         if (!AppMsgSourceOverride.enabled) return
-
         val patched = AppMsgSourceOverride.rewrite(content, appId, appName)
         if (patched == content) return
         args[1] = patched
@@ -199,59 +195,8 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     }
 
     /**
-     * Sticker rows are created here and only here, so the rewrite has to be installed for every
-     * session rather than inside the diagnostic enumeration.
-     */
-    private fun installStorageRewrite() {
-        val msgInfo = msgInfoClassName()
-        WeMessageApi.msgInfoStorageClass.declaredMethods
-            .filter { method -> method.parameterTypes.any { it.name == msgInfo } }
-            .forEach { method ->
-                method.isAccessible = true
-                runCatching {
-                        method.hookBefore {
-                            if (!AppMsgSourceOverride.enabled || !stickerShell) return@hookBefore
-                            val info = args.firstOrNull { it != null } ?: return@hookBefore
-                            val type = fieldValue(info, "field_type") as? Int
-                            if (type !in STICKER_TYPES) return@hookBefore
-                            val isSend = fieldValue(info, "field_isSend") as? Int
-                            if (isSend != null && isSend == 0) return@hookBefore
-                            val content = fieldValue(info, "field_content") as? String ?: return@hookBefore
-                            val md5 = AppMsgSourceOverride.stickerMd5(content) ?: return@hookBefore
-                            val doc = StickerDocCache.find(md5)
-                            if (doc == null) {
-                                // Without the server-issued document the shell renders as a card,
-                                // so keep the native sticker instead of breaking the send.
-                                WeLogger.i(TAG, "sticker send kept native: no cached cdn doc for $md5")
-                                return@hookBefore
-                            }
-                            val rewritten =
-                                AppMsgSourceOverride.buildStickerShell(
-                                    md5,
-                                    appId,
-                                    appName,
-                                    doc.first,
-                                    doc.second,
-                                )
-                            if (setFieldValue(info, "field_content", rewritten) &&
-                                setFieldValue(info, "field_type", APPMSG_TYPE)
-                            ) {
-                                WeLogger.i(TAG, "storage row rewritten: md5=$md5")
-                            } else {
-                                WeLogger.w(TAG, "storage rewrite failed: md5=$md5")
-                            }
-                        }
-                    }
-                    .onFailure { WeLogger.w(TAG, "storage hook skipped: ${method.name}") }
-            }
-        WeLogger.i(TAG, "storage rewrite installed")
-    }
-
-    /**
-     * The host stores every message before it goes out, so the stored row is the last place that
-     * still has both the content and the type of a sticker send. Rewriting there is the only way
-     * left to give a plain sticker an appmsg body; the switch exists because a wrong rewrite means
-     * the sticker never reaches the network at all.
+     * The host stores every message before it goes out. This diagnostic hook records sticker rows
+     * without modifying them, so native sending remains responsible for message construction.
      */
     private fun HookParam.tagInsertedMessage() {
         val info = args.firstOrNull { it != null && it.javaClass.name == msgInfoClassName() }
@@ -275,14 +220,6 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
 
     }
 
-    private fun msgInfoStickerMd5(info: Any): String? =
-        runCatching {
-                val content =
-                    info.reflekt().firstFieldOrNull { name = "field_content" }?.get() as? String
-                AppMsgSourceOverride.stickerMd5(content.orEmpty())
-            }
-            .getOrNull()
-
     private fun fieldValue(target: Any?, fieldName: String): Any? =
         runCatching {
                 target
@@ -294,19 +231,6 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                     ?.get()
             }
             .getOrNull()
-
-    private fun setFieldValue(target: Any, fieldName: String, value: Any?): Boolean =
-        runCatching {
-                target
-                    .reflekt()
-                    .firstField {
-                        name = fieldName
-                        superclass()
-                    }
-                    .set(value)
-                true
-            }
-            .getOrDefault(false)
 
     private fun msgInfoClassName(): String = WeMessageApi.classMsgInfo.clazz.name
 
@@ -355,25 +279,12 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                                         "content=${content?.take(40)}",
                                 )
                             }
-                            if (type == APPMSG_TYPE) {
-                                val xml = content.orEmpty()
-                                if (xml.contains("<emojiinfo>")) {
-                                    StickerDocCache.remember(xml)
-                                }
-                                return@hookBefore
-                            }
                             if (type !in STICKER_TYPES) return@hookBefore
-                            if (!stickerShell || !AppMsgSourceOverride.enabled) return@hookBefore
                             val isSend = fieldValue(info, "field_isSend") as? Int
                             if (isSend != null && isSend == 0) return@hookBefore
                             val md5 = AppMsgSourceOverride.stickerMd5(content.orEmpty())
-                            if (md5 == null) return@hookBefore
-                            if (setFieldValue(info, "field_content", AppMsgSourceOverride.buildStickerShell(md5, appId, appName)) &&
-                                setFieldValue(info, "field_type", APPMSG_TYPE)
-                            ) {
-                                WeLogger.i(TAG, "storage row rewritten: md5=$md5")
-                            } else {
-                                WeLogger.w(TAG, "storage rewrite failed: md5=$md5")
+                            if (md5 != null) {
+                                WeLogger.i(TAG, "probe kept native sticker row: md5=$md5")
                             }
                         }
                     }
@@ -513,18 +424,17 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
         val toUser = (args[0] as? CharSequence)?.toString() ?: return
         val emoji = args[1] ?: return
         val md5 =
-            runCatching { emoji.reflekt().firstFieldOrNull { name = "field_md5" }?.get() as? String }
+            runCatching {
+                    emoji.reflekt().firstMethod { name = "getMd5"; parameters() }.invoke() as String
+                }
                 .getOrNull() ?: return
         if (md5.length != 32) return
         if (appId.isBlank() && appName.isBlank()) return
 
-        WeLogger.i(TAG, "host emoji send replaced with appmsg shell: md5=$md5, to=$toUser")
-        WeMessageApi.sendXmlAppMsg(
-            toUser,
-            AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
-        )
-        // Setting result skips the original call in the bridge (earlyReturn).
-        result = null
+        WeLogger.i(TAG, "host emoji send replaced with native appmsg: md5=$md5, to=$toUser")
+        if (WeMessageApi.sendStickerAppMsgByMd5(toUser, md5, appId, appName)) {
+            result = null
+        }
     }
 
     /** Diagnostic for the host image dispatcher: logs the argument shape once per send. */
@@ -609,39 +519,15 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                         }
                         .getOrNull()
                 }
-        val contentMd5 =
-            content
-                ?.let {
-                    runCatching {
-                            it.reflekt().firstFieldOrNull { name = "field_md5" }?.get() as? String
-                        }
-                        .getOrNull()
-                }
         // Logged before any decision so a sticker send that already carries an appid is visible
         // instead of silently skipped.
         WeLogger.i(
             TAG,
             "host appmsg send: class=${content?.javaClass?.name}, type=$contentType, " +
-                "md5=$contentMd5, appId=${existing ?: "<null>"}, " +
+                "appId=${existing ?: "<null>"}, " +
                 "title=${existingTitle ?: "<null>"}, enabled=${AppMsgSourceOverride.enabled}",
         )
         if (!AppMsgSourceOverride.enabled) return
-
-        // A sticker reaching this funnel has no appmsg body, so tagging appId/title alone shows
-        // nothing. Rebuild it as an appmsg document and hand that to the host instead.
-        if (contentMd5 != null && contentMd5.length == 32 && contentType != APPMSG_TYPE_STICKER) {
-            val parsed =
-                WeAppMsgApi.parseAppMsgXml(
-                    AppMsgSourceOverride.buildStickerShell(contentMd5, appId, appName),
-                )
-            if (parsed != null) {
-                args[0] = parsed
-                if (appId.isNotBlank()) args[1] = appId
-                if (appName.isNotBlank()) args[2] = appName
-                WeLogger.i(TAG, "sticker promoted to appmsg shell: md5=$contentMd5")
-                return
-            }
-        }
 
         // Only tag sends that carry no source app of their own: links, mini programs and shared
         // cards already name their app and must keep it.
@@ -884,15 +770,9 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 if (md5 == null) {
                     WeLogger.w(TAG, "resend: message has no sticker md5 and no appmsg body")
                     false
-                } else if (stickerShell) {
-                    WeLogger.i(TAG, "resend sticker as appmsg shell: md5=$md5")
-                    WeMessageApi.sendXmlAppMsg(
-                        target,
-                        AppMsgSourceOverride.buildStickerShell(md5, appId, appName),
-                    )
                 } else {
-                    WeLogger.i(TAG, "resend sticker natively without appmsg shell: md5=$md5")
-                    WeMessageApi.sendEmojiByMd5(target, md5)
+                    WeLogger.i(TAG, "resend sticker through native appmsg sender: md5=$md5")
+                    WeMessageApi.sendStickerAppMsgByMd5(target, md5, appId, appName)
                 }
             }
         }

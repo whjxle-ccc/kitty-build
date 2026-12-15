@@ -1302,6 +1302,49 @@ object WeMessageApi : ApiFeature() {
             returnType = void
         }
     }
+    private val methodParseStickerAppMsg by dexMethod {
+        declaredClass = classAppMessage.data.name
+        modifiers = Modifier.PUBLIC or Modifier.STATIC
+        paramTypes("java.lang.String")
+        returnType = classAppMessage.data.name
+        usingEqStrings("MicroMsg.AppMessage", "parse amessage xml failed")
+    }
+
+    private val methodSendStickerAsAppMsg by dexMethod {
+        declaredClass {
+            usingEqStrings("MicroMsg.ChattingEditModeLogic", "sendAppMsgEmoji Fail cause there is no thumb")
+        }
+        modifiers = Modifier.STATIC
+        paramTypes("com.tencent.mm.storage.emotion.EmojiInfo", "java.lang.String", classAppMessage.data.name)
+        returnType = "void"
+        usingEqString("sendAppMsgEmoji Fail cause there is no thumb")
+    }
+
+    fun sendStickerAppMsgByMd5(
+        toUser: String,
+        md5: String,
+        appId: String,
+        appName: String,
+    ): Boolean {
+        return try {
+            val emojiInfo = WeServiceApi.getEmojiInfoByMd5(md5)
+            val sourceXml =
+                AppMsgSourceOverride.rewrite(
+                    "<msg><appmsg><type>8</type></appmsg>" +
+                        "<appinfo><version>1</version><appid></appid><appname></appname></appinfo></msg>",
+                    appId,
+                    appName,
+                )
+            val content = methodParseStickerAppMsg.method.invoke(null, sourceXml)
+                ?: error("failed to parse sticker source appmsg")
+            methodSendStickerAsAppMsg.method.invoke(null, emojiInfo, toUser, content)
+            WeLogger.i(TAG, "sticker appmsg task submitted: md5=$md5, appId=$appId, appName=$appName")
+            true
+        } catch (e: Throwable) {
+            WeLogger.e(TAG, "failed to send sticker as appmsg", e)
+            false
+        }
+    }
 
     fun sendEmojiByMd5(toUser: String, md5: String): Boolean {
         return runCatching {

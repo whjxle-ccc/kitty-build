@@ -4,6 +4,7 @@ import android.util.Base64
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.Modifiers
 import dev.ujhhgtg.reflekt.utils.toClass
+import dev.kitty.app.features.api.core.AppMsgSourceOverride
 import dev.kitty.app.features.api.core.WeApi
 import dev.kitty.app.features.api.core.WeAuthApi
 import dev.kitty.app.features.api.core.WeContactApi
@@ -180,9 +181,20 @@ object WeChatService {
         val isMd5 = emojiPathOrMd5.length == 32 && emojiPathOrMd5.all { it.isLetterOrDigit() }
         val ok =
             if (isMd5) {
-                WeMessageApi.sendEmojiByMd5(toUser, emojiPathOrMd5)
+                if (AppMsgSourceOverride.stickerShellEnabled &&
+                    (AppMsgSourceOverride.appId.isNotBlank() || AppMsgSourceOverride.appName.isNotBlank())
+                ) {
+                    WeMessageApi.sendStickerAppMsgByMd5(
+                        toUser,
+                        emojiPathOrMd5,
+                        AppMsgSourceOverride.appId,
+                        AppMsgSourceOverride.appName,
+                    ) || WeMessageApi.sendEmojiByMd5(toUser, emojiPathOrMd5)
+                } else {
+                    WeMessageApi.sendEmojiByMd5(toUser, emojiPathOrMd5)
+                }
             } else {
-                WeMessageApi.sendEmoji(toUser, emojiPathOrMd5)
+                WeMessageApi.sendSticker(toUser, emojiPathOrMd5)
             }
         return if (ok) Result.Success(Unit) else Result.Error("Failed to send emoji")
     }

@@ -33,8 +33,18 @@ private constructor(
     val isAttached: Boolean
         get() = layout.isAttachedToWindow
 
-    /** Ends a throwaway probe without asking WeChat to settle a page transition. */
-    fun abort() = end(MotionEvent.ACTION_CANCEL)
+    /**
+     * Finishes a throwaway probe through ViewDragHelper's release path without starting a settle.
+     * The host's ACTION_CANCEL path also calls onViewReleased and can start a visible settling
+     * animation, so first drag the one-pixel probe back to its origin, then release at zero velocity.
+     */
+    fun finishProbe() {
+        moveToProgress(0f)
+        // Drop the capture/reverse MOVE samples so ACTION_UP has no fling velocity. The captured
+        // view is already at its origin, making the host's release target identical to its position.
+        dispatch(MotionEvent.ACTION_MOVE, lastX, lastTime + STOPPED_GAP_MS + 1)
+        end(MotionEvent.ACTION_UP)
+    }
 
     /** Slides the chat to [progress] of its width, capped below the engine's 0.99 pop-out. */
     fun moveToProgress(progress: Float) {

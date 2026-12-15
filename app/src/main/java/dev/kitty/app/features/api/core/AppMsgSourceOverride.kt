@@ -22,6 +22,8 @@ object AppMsgSourceOverride {
     /** Set by the owning feature; false leaves every outgoing document untouched. */
     @Volatile var enabled: Boolean = false
 
+    @Volatile var stickerShellEnabled: Boolean = false
+
     /**
      * Marks "this send came from Kitty itself". The sticker hook reacts to the host's own emoji
      * sends, and Kitty calls the same host method for a plain replay, so the two must not recurse.
@@ -40,56 +42,6 @@ object AppMsgSourceOverride {
         if (appId.isNotBlank()) result = replaceAppId(result, appId.trim())
         if (appName.isNotBlank()) result = replaceAppName(result, appName)
         return result
-    }
-
-    /**
-     * Sticker shells. A sticker send is `<msg><emoji md5="…"/></msg>`: type 47 (or 1048625 for the
-     * sogou variant), which carries no appmsg and therefore no source line at all. Rendering one
-     * requires the appmsg shape, so the shell below is the whole document with the sticker's md5
-     * filled in; the host then stores it as a normal appmsg type 8.
-     */
-    fun buildStickerShell(
-        md5: String,
-        appId: String,
-        appName: String,
-        emojiInfo: String? = null,
-        totalLen: String? = null,
-    ): String {
-        val id = if (appId.isBlank()) "" else " appid=\"${escape(appId)}\"" 
-        val info =
-            if (appId.isBlank() && appName.isBlank()) {
-                ""
-            } else {
-                "<appinfo><version>$DEFAULT_APP_VERSION</version>" +
-                    (if (appName.isBlank()) "" else "<appname>${escape(appName)}</appname>") +
-                    "</appinfo>"
-            }
-        val title = if (appName.isBlank()) "" else "<title>${escape(appName)}</title>"
-        // The client only treats the row as a sticker when <emojiinfo> is present; carrying the
-        // md5 alone is enough for it to resolve the resource from the local emoji store.
-        val emojiBlock = "<emojiinfo>${emojiInfo ?: stickerEmojiInfo(md5)}</emojiinfo>"
-        return "<msg>" +
-            "<appmsg$id sdkver=\"0\">$title<type>8</type>" +
-            "<appattach><totallen>${totalLen ?: "0"}</totallen><emoticonmd5>$md5</emoticonmd5>" +
-            "<fileext>pic</fileext><attachid>0:0:$md5</attachid><aeskey></aeskey>" +
-            "$emojiBlock</appattach>" +
-            "</appmsg>$info</msg>"
-    }
-
-    /**
-     * Minimal emojiinfo document: protobuf field 1 holds the md5 string, which is the only part the
-     * sender's client needs to look the sticker up locally.
-     */
-    private fun stickerEmojiInfo(md5: String): String {
-        // field 1 is the md5 as a 32-character ASCII string, not the 16 raw bytes: real payloads
-        // decode to `0a 20 <ascii md5>`, and the raw-byte form is what made the client fall back to
-        // a card.
-        val ascii = md5.toByteArray(Charsets.US_ASCII)
-        val bytes = ByteArray(2 + ascii.size)
-        bytes[0] = 0x0a
-        bytes[1] = ascii.size.toByte()
-        ascii.copyInto(bytes, 2)
-        return java.util.Base64.getEncoder().encodeToString(bytes)
     }
 
     /** True when [content] is a sticker document (`<msg><emoji …>`). */
