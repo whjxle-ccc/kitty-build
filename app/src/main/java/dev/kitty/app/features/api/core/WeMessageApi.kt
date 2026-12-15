@@ -1314,80 +1314,79 @@ object WeMessageApi : ApiFeature() {
             returnType = void
         }
     }
-    /** Decode encrypted/WXGF stickers before sharing; the host send mutates a fresh appmsg object. */
+    /** Send the host's stored emoji file directly; source tagging should not wait for media decoding. */
     fun sendStickerAppMsgByMd5(
         toUser: String,
         md5: String,
         appId: String,
         appName: String,
-    ): Boolean {
-        var retained: Path? = null
-        var submitted = false
-        return try {
-            cleanupStickerSendCache()
-            val decodedPath = createStickerSendTemp("media")
-            retained = decodedPath
-            val media =
-                materializeNotificationSticker(
-                    md5,
-                    decodedPath,
-                    SystemClock.elapsedRealtime() + 15_000L,
-                    wait = true,
-                ) ?: error("sticker media is not ready: $md5")
-            val source = createStickerSendTemp(extensionForImageMime(media.mimeType))
-            media.path.moveReplacing(source)
-            retained = source
-            // WXGF conversion can change the content hash. Register the actual upload bytes so
-            // appmsg's emoticonmd5 matches the decoded media, rather than the encrypted source.
-            val uploadMd5 = WeServiceApi.processEmojiPath(source.absolutePathString())
-            WeServiceApi.saveEmojiThumb(uploadMd5)
+    ): Boolean =
+        try {
+            val emojiInfo = WeServiceApi.getEmojiInfoByMd5(md5)
+            val sourcePath =
+                emojiInfo.reflekt().firstMethod { name = "T0"; parameters() }.invoke() as String
+            check(sourcePath.isNotBlank()) { "sticker file path is empty: $md5" }
+            check(WeVfsApi.fileSize(sourcePath) > 0L) { "sticker file is not cached: $md5" }
 
-            // n3.h reads EmojiInfo's raw on-disk path, which can still be encrypted or WXGF.
-            // Build the thumbnail from the decoded bytes and retain the file for async upload.
-            val bitmap = BitmapFactory.decodeFile(source.absolutePathString())
-                ?: error("failed to decode sticker thumbnail: $md5")
-            val edge = 80 // Even an uncompressed RGBA thumbnail stays below the SDK's 32 KiB limit.
-            val ratio = minOf(1f, edge.toFloat() / maxOf(bitmap.width, bitmap.height))
-            val thumbnail = bitmap.scale(
-                maxOf(1, (bitmap.width * ratio).toInt()),
-                maxOf(1, (bitmap.height * ratio).toInt()),
-            )
-            val thumbData = try {
-                ByteArrayOutputStream().use { stream ->
-                    check(thumbnail.compress(Bitmap.CompressFormat.PNG, 100, stream))
-                    stream.toByteArray()
+            val thumbPath = "${sourcePath}_thumb"
+            val thumbData =
+                if (WeVfsApi.exists(thumbPath)) {
+                    WeVfsApi.readBytes(thumbPath)
+                } else {
+                    val bitmap =
+                        WeVfsApi.inputStream(sourcePath).use { BitmapFactory.decodeStream(it) }
+                            ?: error("failed to decode sticker thumbnail: $md5")
+                    try {
+                        val edge = 80
+                        val ratio = minOf(1f, edge.toFloat() / maxOf(bitmap.width, bitmap.height))
+                        val thumbnail =
+                            bitmap.scale(
+                                maxOf(1, (bitmap.width * ratio).toInt()),
+                                maxOf(1, (bitmap.height * ratio).toInt()),
+                            )
+                        try {
+                            ByteArrayOutputStream().use { stream ->
+                                check(thumbnail.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                                stream.toByteArray()
+                            }
+                        } finally {
+                            if (thumbnail !== bitmap) thumbnail.recycle()
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
                 }
-            } finally {
-                if (thumbnail !== bitmap) thumbnail.recycle()
-                bitmap.recycle()
-            }
+
             val emojiObject =
                 Class.forName(
                     "com.tencent.mm.opensdk.modelmsg.WXEmojiObject",
                     true,
                     WXMediaMessage::class.java.classLoader,
-                ).createInstance(source.absolutePathString()) as WXMediaMessage.IMediaObject
+                ).createInstance(sourcePath) as WXMediaMessage.IMediaObject
             val message = WXMediaMessage().apply {
                 mediaObject = emojiObject
                 this.thumbData = thumbData
             }
-            // This entry constructs a new host content object and sets both source fields directly.
-            // XML parsing caches a mutable object and reads appid from the appmsg attribute only.
-            val status = methodShareFile.method.invoke(
-                null, message, appId, appName, toUser, 1, uploadMd5,
-            ) as Int
-            submitted = status >= 0
+            val status =
+                methodShareFile.method.invoke(
+                    null,
+                    message,
+                    appId,
+                    appName,
+                    toUser,
+                    1,
+                    md5,
+                ) as Int
+            val submitted = status >= 0
             WeLogger.i(
                 TAG,
-                "sticker source send: md5=$md5, uploadMd5=$uploadMd5, status=$status, " +
-                    "bytes=${source.fileSize()}, thumb=${thumbData.size}, appId=$appId, appName=$appName",
+                "sticker source send: md5=$md5, status=$status, bytes=${WeVfsApi.fileSize(sourcePath)}, " +
+                    "thumb=${thumbData.size}, appId=$appId, appName=$appName",
             )
             submitted
-        } catch (e: Throwable) {
-            WeLogger.e(TAG, "failed to send sticker as appmsg", e)
+        } catch (error: Throwable) {
+            WeLogger.e(TAG, "failed to send sticker as appmsg: md5=$md5", error)
             false
-        } finally {
-            if (!submitted) retained?.deleteIfExists()
         }
     }
 

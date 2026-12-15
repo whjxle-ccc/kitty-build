@@ -77,12 +77,7 @@ class ConversationBackHost(private val activity: Activity) : BackHost {
  * consumer is active.
  */
 class StandardBackHost(private val activity: Activity) : BackHost {
-    override fun isIdle() = PredictiveBackGestures.isStandardBackIdle(activity)
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    override fun readyChatSwipeLayout() = PredictiveBackGestures.readyStandardSwipeLayout(activity)
-
-    override fun isChatForeground() = PredictiveBackGestures.isStandardSwipeTarget(activity)
+    override fun isIdle() = PredictiveBackGestures.areStandardConsumersIdle(activity)
 
     override fun describe() = PredictiveBackGestures.describeStandardState(activity)
 }

@@ -39,12 +39,10 @@ private constructor(
     private val idleBridge = IdleBridge()
 
     private var callbackRegistered = false
-    private var callbackStateLogged = false
     private var gestureActive = false
     private var driver: ChatSwipeDriver? = null
     private var replayingIdleBack = false
     private var leftDuringReplay = false
-    private var mallSwipeNeedsReprime = false
 
     /** Set after a state reader threw: stay registered and only replay legacy back from then on. */
     private var degraded = false
@@ -130,20 +128,12 @@ private constructor(
                     "layout=${layout.width}x${layout.height} content=${layout.targetContentView.width}x${layout.targetContentView.height} " +
                     "left=${layout.targetContentView.left} attached=${layout.isAttachedToWindow} shown=${layout.isShown}",
             )
-            if (PredictiveBackGestures.isMallSwipeTarget(activity)) {
-                PredictiveBackGestures.markMallSwipeCaptureRejected(activity)
-                mallSwipeNeedsReprime = true
-            }
         }
     }
 
     private fun endGesture() {
         gestureActive = false
         driver = null
-        if (mallSwipeNeedsReprime) {
-            mallSwipeNeedsReprime = false
-            decor.post { PredictiveBackGestures.reprimeMallSwipe(activity) }
-        }
         // Deferred: unregistering inside a callback re-enters onBackCancelled via the progress
         // animator.
         decor.post(::syncRegistration)
@@ -158,13 +148,7 @@ private constructor(
                     degrade(e)
                     true
                 }
-        if (needed == callbackRegistered) {
-            if (!callbackStateLogged) {
-                callbackStateLogged = true
-                logCallbackState(needed)
-            }
-            return
-        }
+        if (needed == callbackRegistered) return
         if (gestureActive || isSystemBackGestureInProgress()) return
         if (needed) {
             dispatcher.registerOnBackInvokedCallback(
@@ -175,21 +159,6 @@ private constructor(
             dispatcher.unregisterOnBackInvokedCallback(callback)
         }
         callbackRegistered = needed
-        callbackStateLogged = true
-        logCallbackState(needed)
-    }
-
-    private fun logCallbackState(needed: Boolean) {
-        if (
-            activity.javaClass.name == "com.tencent.mm.plugin.mall.ui.MallIndexUIv2" ||
-                activity.javaClass.name == "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI" ||
-                activity.javaClass.name == "com.tencent.mm.framework.app.UIPageFragmentActivity"
-        ) {
-            WeLogger.d(
-                TAG,
-                "back callback ${if (needed) "custom" else "system"} on ${activity.javaClass.name}: ${host.describe()}",
-            )
-        }
     }
 
     /** Toggling the top callback mid-gesture would retarget the system's own back animation. */
