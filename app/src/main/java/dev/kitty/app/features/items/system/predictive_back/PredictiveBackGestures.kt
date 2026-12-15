@@ -655,7 +655,7 @@ object PredictiveBackGestures : SwitchFeature() {
             !hasWalletBackConsumer(activity)
 
     fun isStandardBackIdle(activity: Activity): Boolean {
-        if (isUiPageFragmentActivity(activity) && uiPageFragmentCount(activity) > 1) return false
+        if (isUiPageFragmentActivity(activity)) return false
         if (!isStandardSwipeTarget(activity)) return areStandardConsumersIdle(activity)
         if (isActivitySwipeSettling(activity)) return true
         if (!areMallSwipeConsumersIdle(activity)) return false
@@ -691,6 +691,28 @@ object PredictiveBackGestures : SwitchFeature() {
             .invoke() as List<*>)
             .size
 
+    private fun uiPageSwipeBackAllowed(activity: Activity): Boolean {
+        if (uiPageFragmentCount(activity) != 1) return false
+        val activityAllowsSwipeBack =
+            activity.reflekt().firstMethod {
+                name = "isSupportNavigationSwipeBack"
+                parameters()
+                superclass()
+            }.invoke() as Boolean
+        if (!activityAllowsSwipeBack) return false
+        val fragmentController = activity.reflekt().firstField { type = FR_LIFE_CONTROLLER }.get()!!
+        val currentFragment =
+            fragmentController.reflekt().firstMethod { name = "getCurrent"; parameters() }.invoke()!!
+        return currentFragment
+            .reflekt()
+            .firstMethod {
+                name = "supportNavigationSwipeBack"
+                parameters()
+                superclass()
+            }
+            .invoke() as Boolean
+    }
+
     private fun hasWalletBackConsumer(activity: Activity): Boolean {
         val confirmMethod =
             activity.reflekt().firstMethodOrNull {
@@ -716,16 +738,7 @@ object PredictiveBackGestures : SwitchFeature() {
     @RequiresApi(Build.VERSION_CODES.R)
     fun readyStandardSwipeLayout(activity: Activity): SwipeBackLayout? {
         if (!isStandardSwipeTarget(activity) || !areMallSwipeConsumersIdle(activity)) return null
-        if (isUiPageFragmentActivity(activity)) {
-            if (uiPageFragmentCount(activity) > 1) return null
-            val swipeBackEnabled =
-                activity.reflekt().firstMethod {
-                    name = "isSupportNavigationSwipeBack"
-                    parameters()
-                    superclass()
-                }.invoke() as Boolean
-            if (!swipeBackEnabled) return null
-        }
+        if (isUiPageFragmentActivity(activity) && !uiPageSwipeBackAllowed(activity)) return null
         val layout = activitySwipeLayout(activity) ?: return null
         if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) {
             runCatching { fieldSwipeBackGestureEnabled.field.setBoolean(layout, true) }
