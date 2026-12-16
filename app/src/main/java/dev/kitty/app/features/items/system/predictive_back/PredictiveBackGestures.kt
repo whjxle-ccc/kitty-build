@@ -114,8 +114,6 @@ object PredictiveBackGestures : SwitchFeature() {
             MALL_INDEX_UI,
             WALLET_OFFLINE_UI,
             WALLET_OFFLINE_COIN_PURSE_UI,
-            COLLECT_ADAPTER_UI,
-            WALLET_COLLECT_QR_CODE_UI,
             UI_PAGE_FRAGMENT_ACTIVITY,
         )
 
@@ -480,6 +478,12 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
+        if (
+            className == COLLECT_ADAPTER_UI ||
+                className == WALLET_COLLECT_QR_CODE_UI
+        ) {
+            return HostKind.STANDARD
+        }
         if (isLegacyBackActivity(className)) return null
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
