@@ -1388,7 +1388,6 @@ object WeMessageApi : ApiFeature() {
             WeLogger.e(TAG, "failed to send sticker as appmsg: md5=$md5", error)
             false
         }
-    }
 
     fun sendEmojiByMd5(toUser: String, md5: String): Boolean {
         return runCatching {
