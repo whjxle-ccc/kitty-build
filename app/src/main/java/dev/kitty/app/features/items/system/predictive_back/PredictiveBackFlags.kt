@@ -3,12 +3,11 @@ package dev.kitty.app.features.items.system.predictive_back
 import android.content.pm.ActivityInfo
 import dev.ujhhgtg.reflekt.reflekt
 
-/** Hidden `ActivityInfo`/`ApplicationInfo` bits that decide ahead-of-time back dispatch. */
+/** Hidden `ActivityInfo` bits that decide ahead-of-time back dispatch. */
 object PredictiveBackFlags {
 
     const val PRIVATE_FLAG_ENABLE_ON_BACK_INVOKED_CALLBACK = 1 shl 2
     const val PRIVATE_FLAG_DISABLE_ON_BACK_INVOKED_CALLBACK = 1 shl 3
-    const val PRIVATE_FLAG_EXT_ENABLE_ON_BACK_INVOKED_CALLBACK = 1 shl 3
 
     /**
      * Opts [info] into ahead-of-time back dispatch, overriding the manifest. The platform reads the
@@ -23,12 +22,4 @@ object PredictiveBackFlags {
         field.set(flags)
     }
 
-    /** Keeps selected WeChat pages on their own legacy back path, even when the app opts in. */
-    fun disable(info: ActivityInfo) {
-        val field = info.reflekt().firstField { name = "privateFlags" }
-        var flags = field.get() as Int
-        flags = flags and PRIVATE_FLAG_ENABLE_ON_BACK_INVOKED_CALLBACK.inv()
-        flags = flags or PRIVATE_FLAG_DISABLE_ON_BACK_INVOKED_CALLBACK
-        field.set(flags)
-    }
 }

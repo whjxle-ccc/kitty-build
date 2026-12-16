@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
@@ -1006,19 +1005,6 @@ object PredictiveBackGestures : SwitchFeature() {
 
     @SuppressLint("NewApi") // declaredErrors keeps this feature off below API 34.
     override fun onEnable() {
-        ApplicationInfo::class.reflekt()
-            .firstConstructor {
-                parameters(ApplicationInfo::class.java)
-            }
-            .hookAfter {
-                val info = args[0] as ApplicationInfo
-                val field = info.reflekt().firstField { name = "privateFlagsExt" }
-                field.set(
-                    field.get() as Int or
-                        PredictiveBackFlags.PRIVATE_FLAG_EXT_ENABLE_ON_BACK_INVOKED_CALLBACK,
-                )
-            }
-
         ActivityInfo::class.reflekt().firstConstructor().hookAfter {
             val info = thisObject as ActivityInfo
             if (isModuleActivity(info)) PredictiveBackFlags.enable(info)
@@ -1030,13 +1016,10 @@ object PredictiveBackGestures : SwitchFeature() {
                 val record = args[0]!!
                 val info =
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
+                if (isLegacyBackActivity(info.name)) return@hookBefore
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
-                if (isLegacyBackActivity(info.name)) {
-                    PredictiveBackFlags.disable(info)
-                } else if (isModuleActivity(info, intent) || kind != null) {
-                    PredictiveBackFlags.enable(info)
-                }
+                if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
                 // Collapse the home page's inline chat while it is still on screen: once the
                 // standalone chat covers it, it never gets another draw pass and a driven swipe
                 // would uncover a blank home page instead of the conversation list.
