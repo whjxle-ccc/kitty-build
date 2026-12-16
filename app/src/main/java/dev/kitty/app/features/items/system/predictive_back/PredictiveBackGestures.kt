@@ -1017,8 +1017,8 @@ object PredictiveBackGestures : SwitchFeature() {
                 val info =
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
                 if (isLegacyBackActivity(info.name)) {
-                    if (info.name == MALL_INDEX_UI) {
-                        // Opt Mall into platform prediction without attaching Kitty's controller.
+                    if (info.name == MALL_INDEX_UI || info.name == WALLET_OFFLINE_UI) {
+                        // Opt these entry pages into platform prediction without Kitty's controller.
                         PredictiveBackFlags.enable(info)
                     }
                     return@hookBefore
