@@ -70,9 +70,10 @@ private constructor(
                 val d = driver
                 endGesture()
                 if (d != null) {
-                    if (!d.isAttached) return@guarded
-                    if (host.isChatForeground()) d.commit() else d.cancel()
-                    return@guarded
+                    if (d.isAttached) {
+                        if (host.isChatForeground()) d.commit() else d.cancel()
+                        return@guarded
+                    }
                 }
                 if (hideImeIfVisible(window)) return@guarded
                 @Suppress("DEPRECATION") replayLegacyBack(window) { activity.onBackPressed() }
@@ -107,21 +108,36 @@ private constructor(
         gestureActive = true
         driver = null
         if (degraded || isButtonPress(backEvent)) return
+        val collectHost = host as? CollectBackHost
         val layout = host.readyChatSwipeLayout()
         if (layout == null) {
             // Something consumes this back first; WeChat's own chain takes it on release.
-            WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
+            if (collectHost != null) {
+                WeLogger.d(
+                    TAG,
+                    "collect gesture layoutReady=false; legacyBackFallback=true on " +
+                        "${activity.javaClass.name}: ${collectHost.describe()}",
+                )
+            } else {
+                WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
+            }
             return
         }
-        val firstAttempt = ChatSwipeDriver.start(layout, layout.targetContentView)
-        driver =
-            firstAttempt
-                ?: // A page whose gesture switch was just turned back on rejects the first
-                // synthetic stream and accepts the next one, which is why a second swipe worked.
-                // The failed attempt already cancelled itself, so retrying here keeps the
-                // behaviour to one swipe without leaving the engine displaced.
-                ChatSwipeDriver.start(layout, layout.targetContentView)
-        if (driver == null) {
+        driver = ChatSwipeDriver.start(layout, layout.targetContentView)
+        if (driver == null && collectHost == null) {
+            // A freshly enabled chat swipe engine may reject its first synthetic stream. Retry it
+            // once after the cancelled attempt has returned the content to its origin.
+            driver = ChatSwipeDriver.start(layout, layout.targetContentView)
+        }
+        if (collectHost != null) {
+            WeLogger.d(
+                TAG,
+                "collect gesture captureSuccess=${driver != null}; " +
+                    "legacyBackFallback=${driver == null} on ${activity.javaClass.name}: " +
+                    collectHost.describe(),
+            )
+        }
+        if (driver == null && collectHost == null) {
             WeLogger.d(
                 TAG,
                 "preview capture rejected on ${activity.javaClass.name}: ${host.describe()} " +

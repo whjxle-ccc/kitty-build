@@ -450,6 +450,7 @@ object PredictiveBackGestures : SwitchFeature() {
         LAUNCHER,
         CONVERSATION,
         STANDARD,
+        COLLECT,
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
@@ -482,7 +483,7 @@ object PredictiveBackGestures : SwitchFeature() {
             className == COLLECT_ADAPTER_UI ||
                 className == WALLET_COLLECT_QR_CODE_UI
         ) {
-            return HostKind.STANDARD
+            return HostKind.COLLECT
         }
         if (isLegacyBackActivity(className)) return null
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
@@ -694,6 +695,30 @@ object PredictiveBackGestures : SwitchFeature() {
             "androidx=${hasEnabledAndroidxBackCallback(activity)} " +
             "wallet=${hasWalletBackConsumer(activity)}"
 
+    // --- Collect QR: drive the host view instead of relying on a system window preview ---
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun readyCollectSwipeLayout(activity: Activity): SwipeBackLayout? {
+        if (activity.isFinishing || activity.isDestroyed || activity.isInMultiWindowMode) return null
+        if (!areStandardConsumersIdle(activity)) return null
+        if (activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false)
+            return null
+        val layout = activitySwipeLayout(activity) ?: return null
+        if (!layout.isAttachedToWindow || !layout.isShown) return null
+        if (layout.targetContentView.left != 0 || layout.width == 0 || layout.height == 0) return null
+        return layout
+    }
+
+    fun describeCollectState(activity: Activity): String {
+        val layout = activitySwipeLayout(activity)
+        val swipeState =
+            if (layout == null) "layoutPresent=false"
+            else
+                "layoutPresent=true,attached=${layout.isAttachedToWindow},shown=${layout.isShown}," +
+                    "left=${layout.targetContentView.left},size=${layout.width}x${layout.height}"
+        return "${describeStandardState(activity)} collectSwipe=[$swipeState]"
+    }
+
     // --- ChattingUI: the standalone chat page opened without the home UI ---
 
     /**
@@ -883,11 +908,11 @@ object PredictiveBackGestures : SwitchFeature() {
     private fun activitySwipeLayout(activity: Activity): SwipeBackLayout? =
         activity
             .reflekt()
-            .firstMethod {
+            .firstMethodOrNull {
                 name = "getSwipeBackLayout"
                 superclass()
             }
-            .invoke() as? SwipeBackLayout
+            ?.invoke() as? SwipeBackLayout
 
     private fun isActivitySwipeSettling(activity: Activity): Boolean {
         val layout = activitySwipeLayout(activity) ?: return false
@@ -1032,7 +1057,8 @@ object PredictiveBackGestures : SwitchFeature() {
                 val record = args[0]!!
                 val info =
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
-                if (isLegacyBackActivity(info.name)) {
+                val kind = hostKindOf(info.name)
+                if (isLegacyBackActivity(info.name) && kind == null) {
                     if (
                         info.name == MALL_INDEX_UI ||
                             info.name == WALLET_OFFLINE_UI ||
@@ -1046,7 +1072,6 @@ object PredictiveBackGestures : SwitchFeature() {
                     return@hookBefore
                 }
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
-                val kind = hostKindOf(info.name)
                 if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
                 // Collapse the home page's inline chat while it is still on screen: once the
                 // standalone chat covers it, it never gets another draw pass and a driven swipe
@@ -1067,6 +1092,7 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
+                        HostKind.COLLECT -> CollectBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)

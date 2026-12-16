@@ -82,6 +82,19 @@ class StandardBackHost(private val activity: Activity) : BackHost {
     override fun describe() = PredictiveBackGestures.describeStandardState(activity)
 }
 
+/** Collect QR pages: drive WalletBaseUI's own SwipeBackLayout during the system gesture. */
+class CollectBackHost(private val activity: Activity) : BackHost {
+    // Keep the animation callback registered: a system window preview is not visible here.
+    override fun isIdle() = false
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun readyChatSwipeLayout() = PredictiveBackGestures.readyCollectSwipeLayout(activity)
+
+    override fun isChatForeground() = true
+
+    override fun describe() = PredictiveBackGestures.describeCollectState(activity)
+}
+
 /**
  * `ChattingUI`: the standalone chat activity reached from a notification, a floating window or any
  * other entry that bypasses the home screen. Once the page's own consumers are idle, BACK leaves for
