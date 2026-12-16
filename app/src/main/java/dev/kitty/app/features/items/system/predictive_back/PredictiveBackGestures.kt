@@ -105,12 +105,17 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val WALLET_OFFLINE_UI = "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
     private const val WALLET_OFFLINE_COIN_PURSE_UI =
         "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI"
+    private const val COLLECT_ADAPTER_UI = "com.tencent.mm.plugin.collect.ui.CollectAdapterUI"
+    private const val WALLET_COLLECT_QR_CODE_UI =
+        "com.tencent.mm.plugin.collect.ui.WalletCollectQrCodeUI"
     private const val UI_PAGE_FRAGMENT_ACTIVITY = "com.tencent.mm.framework.app.UIPageFragmentActivity"
     private val legacyBackActivities =
         setOf(
             MALL_INDEX_UI,
             WALLET_OFFLINE_UI,
             WALLET_OFFLINE_COIN_PURSE_UI,
+            COLLECT_ADAPTER_UI,
+            WALLET_COLLECT_QR_CODE_UI,
             UI_PAGE_FRAGMENT_ACTIVITY,
         )
 
@@ -1027,7 +1032,9 @@ object PredictiveBackGestures : SwitchFeature() {
                     if (
                         info.name == MALL_INDEX_UI ||
                             info.name == WALLET_OFFLINE_UI ||
-                            info.name == WALLET_OFFLINE_COIN_PURSE_UI
+                            info.name == WALLET_OFFLINE_COIN_PURSE_UI ||
+                            info.name == COLLECT_ADAPTER_UI ||
+                            info.name == WALLET_COLLECT_QR_CODE_UI
                     ) {
                         // Opt these entry pages into platform prediction without Kitty's controller.
                         PredictiveBackFlags.enable(info)
