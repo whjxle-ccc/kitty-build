@@ -732,7 +732,10 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                     val context = view.context
 
                     CoroutineScope(Dispatchers.IO).launch {
-                        val sent = resend(msgInfo)
+                        val sent =
+                            runCatching { resend(msgInfo) }
+                                .onFailure { WeLogger.e(TAG, "custom source resend failed", it) }
+                                .getOrDefault(false)
                         if (!sent) {
                             showToastSuspend(
                                 context,

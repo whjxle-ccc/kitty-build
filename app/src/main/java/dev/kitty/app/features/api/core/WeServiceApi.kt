@@ -227,15 +227,23 @@ object WeServiceApi : ApiFeature() {
                 }
                 .invoke()!!
 
-    fun getImageMd5FromMsgInfo(msgInfo: MessageInfo): String =
-        imageInfoStorage
+    fun getImageMd5FromMsgInfo(msgInfo: MessageInfo): String {
+        val xmlMd5 =
+            runCatching { MessageInfo.ImageMessage(msgInfo.actualContent).md5 }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        if (xmlMd5 != null) return xmlMd5
+
+        val storage = imageInfoStorage
+        return storage
             .reflekt()
             .firstMethod {
                 returnType = String::class
                 parameters(WeMessageApi.classMsgInfo.clazz)
             }
-            .invoke(msgInfo.instance)!!
-            as String
+            .of(storage)
+            .invoke(msgInfo.instance) as String
+    }
 
     val videoPathFeatureService
         get() =
