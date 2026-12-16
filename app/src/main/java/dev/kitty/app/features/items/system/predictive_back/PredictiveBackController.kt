@@ -123,7 +123,10 @@ private constructor(
             }
             return
         }
-        driver = ChatSwipeDriver.start(layout, layout.targetContentView)
+        driver =
+            if (collectHost != null)
+                ChatSwipeDriver.startCollect(layout, layout.targetContentView)
+            else ChatSwipeDriver.start(layout, layout.targetContentView)
         if (driver == null && collectHost == null) {
             // A freshly enabled chat swipe engine may reject its first synthetic stream. Retry it
             // once after the cancelled attempt has returned the content to its origin.
@@ -133,6 +136,7 @@ private constructor(
             WeLogger.d(
                 TAG,
                 "collect gesture captureSuccess=${driver != null}; " +
+                    "captureAttempt=${ChatSwipeDriver.lastCaptureAttempt}; " +
                     "legacyBackFallback=${driver == null} on ${activity.javaClass.name}: " +
                     collectHost.describe(),
             )

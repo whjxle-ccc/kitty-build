@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import dev.ujhhgtg.reflekt.reflekt
 import java.lang.ref.WeakReference
 
 /**
@@ -13,15 +14,26 @@ import java.lang.ref.WeakReference
  * synthetic touch stream, so the predictive back gesture gets WeChat's slide, shadow, home parallax
  * and native release path instead of a reimplementation.
  *
- * Events go straight to the layout's `dispatchTouchEvent` in its local coordinates. The engine only
- * captures a DOWN inside its 20 dp left edge that is followed by a MOVE past touch slop; once it
- * has captured, children see just that DOWN and an immediate CANCEL.
+ * Events use the layout's touch dispatcher in its local coordinates. Collect pages use its direct
+ * helper dispatcher because their gesture switch is disabled. The engine captures a DOWN inside
+ * its 20 dp left edge followed by a MOVE past touch slop.
  */
 class ChatSwipeDriver
 private constructor(
     private val layout: ViewGroup,
-    private val content: View,
+    content: View,
+    private val useDirectTouchHandler: Boolean,
 ) {
+    private var content = content
+    private var originLeft = content.left
+    private val processTouchEvent =
+        if (useDirectTouchHandler)
+            layout.reflekt().firstMethodOrNull {
+                name = "b"
+                parameters(MotionEvent::class)
+                returnType = Boolean::class.javaPrimitiveType
+            }
+        else null
     private val downTime = SystemClock.uptimeMillis()
     private val y = layout.height / 2f
     private val stepPx = RELEASE_STEP_DP * layout.resources.displayMetrics.density
@@ -36,7 +48,7 @@ private constructor(
     /**
      * Finishes a throwaway probe through ViewDragHelper's release path without starting a settle.
      * The host's ACTION_CANCEL path also calls onViewReleased and can start a visible settling
-     * animation, so first drag the one-pixel probe back to its origin, then release at zero velocity.
+     * animation, so first drag the capture probe back to its origin, then release at zero velocity.
      */
     fun finishProbe() {
         moveToProgress(0f)
@@ -63,25 +75,46 @@ private constructor(
      * first.
      */
     fun cancel() {
-        if (content.left > 0) release(-stepPx) else end(MotionEvent.ACTION_UP)
+        if (content.left > originLeft) release(-stepPx) else end(MotionEvent.ACTION_UP)
     }
 
     private fun start(): Boolean {
+        if (useDirectTouchHandler && processTouchEvent == null) {
+            lastCaptureAttempt = "directTouchMethodMissing"
+            return false
+        }
+        val helper = readField(layout, "m")
+        val initialHelperState = readField(helper, "a") as? Int
+        if (useDirectTouchHandler && initialHelperState != 0) {
+            lastCaptureAttempt = "helperNotIdle,state=$initialHelperState"
+            return false
+        }
         val slop = ViewConfiguration.get(layout.context).scaledTouchSlop.toFloat()
+        originLeft = content.left
         // Claim the engine before the first synthetic event: on 15+ the system's own CANCEL arrives
         // right after onBackStarted, and while nothing is claimed it reaches the engine and resets
         // the drag the stream is building — which is why a rejected first attempt kept failing.
         session = WeakReference(layout)
-        dispatch(MotionEvent.ACTION_DOWN, 0f, downTime)
-        dispatch(MotionEvent.ACTION_MOVE, slop + 1, downTime + 1)
-        // The capture MOVE only claims the content; the next pixel proves the engine is dragging.
-        dispatch(MotionEvent.ACTION_MOVE, slop + 2, downTime + 2)
-        if (content.left != 1) {
+        val downHandled = dispatch(MotionEvent.ACTION_DOWN, 0f, downTime)
+        val thresholdHandled = dispatch(MotionEvent.ACTION_MOVE, slop + 1, downTime + 1)
+        // The first MOVE claims a child and the next sample confirms the active drag.
+        val probeHandled = dispatch(MotionEvent.ACTION_MOVE, slop + 2, downTime + 2)
+        val swipeGestureEnabled = readField(layout, "h") as? Boolean
+        val probeLeft = content.left
+        val movedBy = probeLeft - originLeft
+        val helperState = readField(helper, "a") as? Int
+        val captured = helperState == 1 || movedBy > 0
+        captureX = lastX - movedBy
+        lastCaptureAttempt =
+            "captured=$captured,originLeft=$originLeft,probeLeft=$probeLeft,movedBy=$movedBy," +
+                "helperState=$helperState,gestureEnabled=$swipeGestureEnabled," +
+                "dispatch=${if (useDirectTouchHandler) "directHelper" else "layout"}," +
+                "handled=$downHandled/$thresholdHandled/$probeHandled"
+        if (!captured) {
             end(MotionEvent.ACTION_CANCEL)
             session = null
             return false
         }
-        captureX = slop + 1
         return true
     }
 
@@ -102,18 +135,32 @@ private constructor(
         if (session?.get() === layout) session = null
     }
 
-    private fun dispatch(action: Int, x: Float, time: Long) {
+    private fun dispatch(action: Int, x: Float, time: Long): Boolean {
         val event = MotionEvent.obtain(downTime, time, action, x, y, 0)
         event.source = InputDevice.SOURCE_TOUCHSCREEN
         injecting = true
-        try {
-            layout.dispatchTouchEvent(event)
-        } finally {
-            injecting = false
-            event.recycle()
-        }
+        val handled =
+            try {
+                if (useDirectTouchHandler) {
+                    processTouchEvent?.invoke(event) as? Boolean ?: false
+                } else {
+                    layout.dispatchTouchEvent(event)
+                }
+            } finally {
+                injecting = false
+                event.recycle()
+            }
         lastX = x
         lastTime = time
+        return handled
+    }
+
+    private fun readField(instance: Any?, name: String): Any? {
+        val target = instance ?: return null
+        return target.reflekt().firstFieldOrNull {
+            this.name = name
+            superclass()
+        }?.get()
     }
 
     companion object {
@@ -125,6 +172,10 @@ private constructor(
 
         /** True while one of our synthetic events is being dispatched. */
         var injecting = false
+            private set
+
+        /** Details captured before a rejected probe is cancelled. */
+        var lastCaptureAttempt = "not-started"
             private set
 
         /** When the user last touched the page for real, so priming can keep out of their way. */
@@ -144,6 +195,19 @@ private constructor(
          * Captures [content] in [layout]'s engine, or returns null when the engine did not drag.
          */
         fun start(layout: ViewGroup, content: View): ChatSwipeDriver? =
-            ChatSwipeDriver(layout, content).takeIf { it.start() }
+            start(layout, content, useDirectTouchHandler = false)
+
+        fun startCollect(layout: ViewGroup, content: View): ChatSwipeDriver? =
+            start(layout, content, useDirectTouchHandler = true)
+
+        private fun start(
+            layout: ViewGroup,
+            content: View,
+            useDirectTouchHandler: Boolean,
+        ): ChatSwipeDriver? {
+            lastCaptureAttempt = "starting"
+            val driver = ChatSwipeDriver(layout, content, useDirectTouchHandler)
+            return driver.takeIf { it.start() }
+        }
     }
 }
