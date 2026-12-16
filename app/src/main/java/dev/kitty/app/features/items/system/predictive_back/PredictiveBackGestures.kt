@@ -103,9 +103,16 @@ object PredictiveBackGestures : SwitchFeature() {
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
     private const val MALL_INDEX_UI = "com.tencent.mm.plugin.mall.ui.MallIndexUIv2"
     private const val WALLET_OFFLINE_UI = "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
+    private const val WALLET_OFFLINE_COIN_PURSE_UI =
+        "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI"
     private const val UI_PAGE_FRAGMENT_ACTIVITY = "com.tencent.mm.framework.app.UIPageFragmentActivity"
     private val legacyBackActivities =
-        setOf(MALL_INDEX_UI, WALLET_OFFLINE_UI, UI_PAGE_FRAGMENT_ACTIVITY)
+        setOf(
+            MALL_INDEX_UI,
+            WALLET_OFFLINE_UI,
+            WALLET_OFFLINE_COIN_PURSE_UI,
+            UI_PAGE_FRAGMENT_ACTIVITY,
+        )
 
     /** How often the first swipe engine is asked to come up, and how far apart. */
     private const val PRIME_TICKS = 20
@@ -1017,7 +1024,11 @@ object PredictiveBackGestures : SwitchFeature() {
                 val info =
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
                 if (isLegacyBackActivity(info.name)) {
-                    if (info.name == MALL_INDEX_UI || info.name == WALLET_OFFLINE_UI) {
+                    if (
+                        info.name == MALL_INDEX_UI ||
+                            info.name == WALLET_OFFLINE_UI ||
+                            info.name == WALLET_OFFLINE_COIN_PURSE_UI
+                    ) {
                         // Opt these entry pages into platform prediction without Kitty's controller.
                         PredictiveBackFlags.enable(info)
                     }
