@@ -22,4 +22,13 @@ object PredictiveBackFlags {
         flags = flags and PRIVATE_FLAG_DISABLE_ON_BACK_INVOKED_CALLBACK.inv()
         field.set(flags)
     }
+
+    /** Keeps selected WeChat pages on their own legacy back path, even when the app opts in. */
+    fun disable(info: ActivityInfo) {
+        val field = info.reflekt().firstField { name = "privateFlags" }
+        var flags = field.get() as Int
+        flags = flags and PRIVATE_FLAG_ENABLE_ON_BACK_INVOKED_CALLBACK.inv()
+        flags = flags or PRIVATE_FLAG_DISABLE_ON_BACK_INVOKED_CALLBACK
+        field.set(flags)
+    }
 }

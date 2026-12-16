@@ -102,6 +102,11 @@ object PredictiveBackGestures : SwitchFeature() {
      * [leavingBackHandlers].
      */
     private const val CHATTING_UI = "com.tencent.mm.ui.chatting.ChattingUI"
+    private const val MALL_INDEX_UI = "com.tencent.mm.plugin.mall.ui.MallIndexUIv2"
+    private const val WALLET_OFFLINE_UI = "com.tencent.mm.plugin.offline.ui.WalletOfflineEntranceUI"
+    private const val UI_PAGE_FRAGMENT_ACTIVITY = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+    private val legacyBackActivities =
+        setOf(MALL_INDEX_UI, WALLET_OFFLINE_UI, UI_PAGE_FRAGMENT_ACTIVITY)
 
     /** How often the first swipe engine is asked to come up, and how far apart. */
     private const val PRIME_TICKS = 20
@@ -455,8 +460,16 @@ object PredictiveBackGestures : SwitchFeature() {
         return kind
     }
 
+    private fun isLegacyBackActivity(className: String): Boolean {
+        if (className in legacyBackActivities) return true
+        val activityClass = className.toClassOrNull() ?: return false
+        return generateSequence(activityClass) { it.superclass }
+            .any { it.name in legacyBackActivities }
+    }
+
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
+        if (isLegacyBackActivity(className)) return null
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
         // consuming (panels, voice input, multi-select), so the `declaresBackHandler` check below
@@ -1019,7 +1032,11 @@ object PredictiveBackGestures : SwitchFeature() {
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
-                if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
+                if (isLegacyBackActivity(info.name)) {
+                    PredictiveBackFlags.disable(info)
+                } else if (isModuleActivity(info, intent) || kind != null) {
+                    PredictiveBackFlags.enable(info)
+                }
                 // Collapse the home page's inline chat while it is still on screen: once the
                 // standalone chat covers it, it never gets another draw pass and a driven swipe
                 // would uncover a blank home page instead of the conversation list.
