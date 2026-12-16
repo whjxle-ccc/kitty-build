@@ -1331,29 +1331,35 @@ object WeMessageApi : ApiFeature() {
             val thumbPath = "${sourcePath}_thumb"
             val thumbData =
                 if (WeVfsApi.exists(thumbPath)) {
-                    WeVfsApi.readBytes(thumbPath)
+                    WeVfsApi.readBytes(thumbPath).takeIf { it.isNotEmpty() }
+                        ?: createStickerFallbackThumbnail()
                 } else {
                     val bitmap =
-                        WeVfsApi.inputStream(sourcePath).use { BitmapFactory.decodeStream(it) }
-                            ?: error("failed to decode sticker thumbnail: $md5")
-                    try {
-                        val edge = 80
-                        val ratio = minOf(1f, edge.toFloat() / maxOf(bitmap.width, bitmap.height))
-                        val thumbnail =
-                            bitmap.scale(
-                                maxOf(1, (bitmap.width * ratio).toInt()),
-                                maxOf(1, (bitmap.height * ratio).toInt()),
-                            )
+                        runCatching {
+                            WeVfsApi.inputStream(sourcePath).use { BitmapFactory.decodeStream(it) }
+                        }.getOrNull()
+                    if (bitmap == null) {
+                        createStickerFallbackThumbnail()
+                    } else {
                         try {
-                            ByteArrayOutputStream().use { stream ->
-                                check(thumbnail.compress(Bitmap.CompressFormat.PNG, 100, stream))
-                                stream.toByteArray()
+                            val edge = 80
+                            val ratio = minOf(1f, edge.toFloat() / maxOf(bitmap.width, bitmap.height))
+                            val thumbnail =
+                                bitmap.scale(
+                                    maxOf(1, (bitmap.width * ratio).toInt()),
+                                    maxOf(1, (bitmap.height * ratio).toInt()),
+                                )
+                            try {
+                                ByteArrayOutputStream().use { stream ->
+                                    check(thumbnail.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                                    stream.toByteArray()
+                                }
+                            } finally {
+                                if (thumbnail !== bitmap) thumbnail.recycle()
                             }
                         } finally {
-                            if (thumbnail !== bitmap) thumbnail.recycle()
+                            bitmap.recycle()
                         }
-                    } finally {
-                        bitmap.recycle()
                     }
                 }
 
@@ -1388,6 +1394,19 @@ object WeMessageApi : ApiFeature() {
             WeLogger.e(TAG, "failed to send sticker as appmsg: md5=$md5", error)
             false
         }
+
+    private fun createStickerFallbackThumbnail(): ByteArray {
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        return try {
+            bitmap.setPixel(0, 0, 0x00000000)
+            ByteArrayOutputStream().use { stream ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                stream.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
 
     fun sendEmojiByMd5(toUser: String, md5: String): Boolean {
         return runCatching {
