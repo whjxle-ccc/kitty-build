@@ -1016,7 +1016,13 @@ object PredictiveBackGestures : SwitchFeature() {
                 val record = args[0]!!
                 val info =
                     record.reflekt().firstField { name = "activityInfo" }.get() as ActivityInfo
-                if (isLegacyBackActivity(info.name)) return@hookBefore
+                if (isLegacyBackActivity(info.name)) {
+                    if (info.name == MALL_INDEX_UI) {
+                        // Opt Mall into platform prediction without attaching Kitty's controller.
+                        PredictiveBackFlags.enable(info)
+                    }
+                    return@hookBefore
+                }
                 val intent = record.reflekt().firstField { name = "intent" }.get() as Intent?
                 val kind = hostKindOf(info.name)
                 if (isModuleActivity(info, intent) || kind != null) PredictiveBackFlags.enable(info)
