@@ -108,40 +108,19 @@ private constructor(
         gestureActive = true
         driver = null
         if (degraded || isButtonPress(backEvent)) return
-        val collectHost = host as? CollectBackHost
         val layout = host.readyChatSwipeLayout()
         if (layout == null) {
             // Something consumes this back first; WeChat's own chain takes it on release.
-            if (collectHost != null) {
-                WeLogger.d(
-                    TAG,
-                    "collect gesture layoutReady=false; legacyBackFallback=true on " +
-                        "${activity.javaClass.name}: ${collectHost.describe()}",
-                )
-            } else {
-                WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
-            }
+            WeLogger.d(TAG, "no preview on ${activity.javaClass.name}: ${host.describe()}")
             return
         }
-        driver =
-            if (collectHost != null)
-                ChatSwipeDriver.startCollect(layout, layout.targetContentView)
-            else ChatSwipeDriver.start(layout, layout.targetContentView)
-        if (driver == null && collectHost == null) {
+        driver = ChatSwipeDriver.start(layout, layout.targetContentView)
+        if (driver == null) {
             // A freshly enabled chat swipe engine may reject its first synthetic stream. Retry it
             // once after the cancelled attempt has returned the content to its origin.
             driver = ChatSwipeDriver.start(layout, layout.targetContentView)
         }
-        if (collectHost != null) {
-            WeLogger.d(
-                TAG,
-                "collect gesture captureSuccess=${driver != null}; " +
-                    "captureAttempt=${ChatSwipeDriver.lastCaptureAttempt}; " +
-                    "legacyBackFallback=${driver == null} on ${activity.javaClass.name}: " +
-                    collectHost.describe(),
-            )
-        }
-        if (driver == null && collectHost == null) {
+        if (driver == null) {
             WeLogger.d(
                 TAG,
                 "preview capture rejected on ${activity.javaClass.name}: ${host.describe()} " +

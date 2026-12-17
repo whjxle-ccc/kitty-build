@@ -114,6 +114,8 @@ object PredictiveBackGestures : SwitchFeature() {
             MALL_INDEX_UI,
             WALLET_OFFLINE_UI,
             WALLET_OFFLINE_COIN_PURSE_UI,
+            COLLECT_ADAPTER_UI,
+            WALLET_COLLECT_QR_CODE_UI,
             UI_PAGE_FRAGMENT_ACTIVITY,
         )
 
@@ -450,7 +452,6 @@ object PredictiveBackGestures : SwitchFeature() {
         LAUNCHER,
         CONVERSATION,
         STANDARD,
-        COLLECT,
 
         /** [CHATTING_UI]: the chat activity opened without going through the home UI. */
         CHATTING,
@@ -479,12 +480,6 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun classify(className: String): HostKind? {
         if (className == LAUNCHER_UI) return HostKind.LAUNCHER
-        if (
-            className == COLLECT_ADAPTER_UI ||
-                className == WALLET_COLLECT_QR_CODE_UI
-        ) {
-            return HostKind.COLLECT
-        }
         if (isLegacyBackActivity(className)) return null
         val chain = generateSequence(className.toClassOrNull()) { it.superclass }.toList()
         // The standalone chat page is opted in explicitly: its own back handling mixes leaving with
@@ -694,30 +689,6 @@ object PredictiveBackGestures : SwitchFeature() {
             "search=${isActionBarSearchExpanded(activity)} uic=${backHandlingUic(activity)?.javaClass?.name} " +
             "androidx=${hasEnabledAndroidxBackCallback(activity)} " +
             "wallet=${hasWalletBackConsumer(activity)}"
-
-    // --- Collect QR: drive the host view instead of relying on a system window preview ---
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    fun readyCollectSwipeLayout(activity: Activity): SwipeBackLayout? {
-        if (activity.isFinishing || activity.isDestroyed || activity.isInMultiWindowMode) return null
-        if (!areStandardConsumersIdle(activity)) return null
-        if (activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false)
-            return null
-        val layout = activitySwipeLayout(activity) ?: return null
-        if (!layout.isAttachedToWindow || !layout.isShown) return null
-        if (layout.targetContentView.left != 0 || layout.width == 0 || layout.height == 0) return null
-        return layout
-    }
-
-    fun describeCollectState(activity: Activity): String {
-        val layout = activitySwipeLayout(activity)
-        val swipeState =
-            if (layout == null) "layoutPresent=false"
-            else
-                "layoutPresent=true,attached=${layout.isAttachedToWindow},shown=${layout.isShown}," +
-                    "left=${layout.targetContentView.left},size=${layout.width}x${layout.height}"
-        return "${describeStandardState(activity)} collectSwipe=[$swipeState]"
-    }
 
     // --- ChattingUI: the standalone chat page opened without the home UI ---
 
@@ -1062,9 +1033,7 @@ object PredictiveBackGestures : SwitchFeature() {
                     if (
                         info.name == MALL_INDEX_UI ||
                             info.name == WALLET_OFFLINE_UI ||
-                            info.name == WALLET_OFFLINE_COIN_PURSE_UI ||
-                            info.name == COLLECT_ADAPTER_UI ||
-                            info.name == WALLET_COLLECT_QR_CODE_UI
+                            info.name == WALLET_OFFLINE_COIN_PURSE_UI
                     ) {
                         // Opt these entry pages into platform prediction without Kitty's controller.
                         PredictiveBackFlags.enable(info)
@@ -1092,7 +1061,6 @@ object PredictiveBackGestures : SwitchFeature() {
                         HostKind.LAUNCHER -> LauncherBackHost(activity)
                         HostKind.CONVERSATION -> ConversationBackHost(activity)
                         HostKind.STANDARD -> StandardBackHost(activity)
-                        HostKind.COLLECT -> CollectBackHost(activity)
                         HostKind.CHATTING -> ChattingBackHost(activity).also { primeChattingSwipe(activity) }
                     }
                 val controller = PredictiveBackController.attachTo(activity, host)
