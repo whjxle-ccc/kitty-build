@@ -170,9 +170,15 @@ object RepeatMessages : SwitchFeature(), WeChatMessageContextMenuApi.IMenuItemsP
         }
 
     private fun repeatImage(msgInfo: MessageInfo): Boolean {
-        val md5 = WeServiceApi.getImageMd5FromMsgInfo(msgInfo)
-        WeMessageApi.sendImageByMd5(msgInfo.talker, md5, null)
-        return true
+        WeLogger.i(TAG, "repeat image: caching source image")
+        val imagePath =
+            WeMessageApi.cacheImage(msgInfo.serverId)
+                ?: run {
+                    WeLogger.w(TAG, "repeat image failed: source image is unavailable")
+                    return false
+                }
+        WeLogger.i(TAG, "repeat image: submitting cached image through normal send path")
+        return WeMessageApi.sendImage(msgInfo.talker, imagePath)
     }
 
     private fun repeatVoice(msgInfo: MessageInfo): Boolean {
