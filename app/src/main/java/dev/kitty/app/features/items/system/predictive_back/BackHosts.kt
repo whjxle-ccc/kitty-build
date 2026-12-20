@@ -85,18 +85,13 @@ class StandardBackHost(private val activity: Activity) : BackHost {
 /**
  * `ChattingUI`: the standalone chat activity reached from a notification, a floating window or any
  * other entry that bypasses the home screen. Once the page's own consumers are idle, BACK leaves for
- * the previous activity, so the platform previews it with its cross-activity animation.
+ * the activity/task selected by Android, so the platform can preview the real cross-activity,
+ * cross-task or back-to-home destination. The standalone page deliberately does not drive
+ * WeChat's in-window SwipeBackLayout because its underlying task may be another app or the launcher.
  */
 class ChattingBackHost(private val activity: Activity) : BackHost {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun isIdle() = PredictiveBackGestures.isChattingIdle(activity)
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    override fun readyChatSwipeLayout() =
-        PredictiveBackGestures.readyChattingChatSwipeLayout(activity)
-
-    /** The whole activity is the chat page, so a driven swipe always commits instead of cancelling. */
-    override fun isChatForeground() = true
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
