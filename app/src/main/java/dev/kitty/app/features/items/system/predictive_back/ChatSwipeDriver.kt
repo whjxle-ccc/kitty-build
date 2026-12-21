@@ -34,17 +34,17 @@ private constructor(
     val isAttached: Boolean
         get() = layout.isAttachedToWindow
 
-    /**
-     * Finishes a throwaway probe through ViewDragHelper's release path without starting a settle.
-     * The host's ACTION_CANCEL path also calls onViewReleased and can start a visible settling
-     * animation, so first drag the capture probe back to its origin, then release at zero velocity.
-     */
-    fun finishProbe() {
-        moveToProgress(0f)
-        // Drop the capture/reverse MOVE samples so ACTION_UP has no fling velocity. The captured
-        // view is already at its origin, making the host's release target identical to its position.
-        dispatch(MotionEvent.ACTION_MOVE, lastX, lastTime + STOPPED_GAP_MS + 1)
-        end(MotionEvent.ACTION_UP)
+    /** Interrupt without a fling or a pop, even if the system skipped its spring-back animation. */
+    fun abort() {
+        if (session?.get() !== this) return
+        try {
+            if (isAttached) {
+                moveToProgress(0f)
+                end(MotionEvent.ACTION_CANCEL)
+            }
+        } finally {
+            clearSession()
+        }
     }
 
     /** Slides the chat to [progress] of its width, capped below the engine's 0.99 pop-out. */
@@ -74,7 +74,7 @@ private constructor(
         // Claim the engine before the first synthetic event: on 15+ the system's own CANCEL arrives
         // right after onBackStarted, and while nothing is claimed it reaches the engine and resets
         // the drag the stream is building — which is why a rejected first attempt kept failing.
-        session = WeakReference(layout)
+        session = WeakReference(this)
         dispatch(MotionEvent.ACTION_DOWN, 0f, downTime)
         dispatch(MotionEvent.ACTION_MOVE, slop + 1, downTime + 1)
         // The first MOVE claims a child and the next sample confirms the active drag.
@@ -86,7 +86,6 @@ private constructor(
         captureX = lastX - movedBy
         if (!captured) {
             end(MotionEvent.ACTION_CANCEL)
-            session = null
             return false
         }
         return true
@@ -105,8 +104,15 @@ private constructor(
     }
 
     private fun end(action: Int) {
-        dispatch(action, lastX, lastTime + 1)
-        if (session?.get() === layout) session = null
+        try {
+            dispatch(action, lastX, lastTime + 1)
+        } finally {
+            clearSession()
+        }
+    }
+
+    private fun clearSession() {
+        if (session?.get() === this) session = null
     }
 
     private fun dispatch(action: Int, x: Float, time: Long) {
@@ -142,23 +148,24 @@ private constructor(
         var injecting = false
             private set
 
-        /** When the user last touched the page for real, so priming can keep out of their way. */
-        var lastRealTouchAt = 0L
-            private set
-
-        fun noteRealTouch() {
-            lastRealTouchAt = SystemClock.uptimeMillis()
-        }
-
-        private var session: WeakReference<ViewGroup>? = null
+        private var session: WeakReference<ChatSwipeDriver>? = null
 
         /** Whether [layout] is being driven, so real touches must not reach its engine. */
-        fun isDriving(layout: View): Boolean = session?.get() === layout
+        fun isDriving(layout: View): Boolean = session?.get()?.layout === layout
 
         /**
          * Captures [content] in [layout]'s engine, or returns null when the engine did not drag.
          */
-        fun start(layout: ViewGroup, content: View): ChatSwipeDriver? =
-            ChatSwipeDriver(layout, content).takeIf { it.start() }
+        fun start(layout: ViewGroup, content: View): ChatSwipeDriver? {
+            if (session?.get() != null || !layout.isAttachedToWindow || !layout.isShown ||
+                content.left != 0 || content.width <= 0) return null
+            val driver = ChatSwipeDriver(layout, content)
+            try {
+                return driver.takeIf { it.start() }
+            } catch (e: Throwable) {
+                driver.clearSession()
+                throw e
+            }
+        }
     }
 }

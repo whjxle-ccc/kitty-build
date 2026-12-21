@@ -1,10 +1,15 @@
 package dev.kitty.app.features.items.system.predictive_back
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.os.Build
+import android.view.View
 import androidx.annotation.RequiresApi
+import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.widget.SwipeBackLayout
 import dev.kitty.app.features.api.ui.WeLauncherBackApi
+import dev.kitty.app.utils.WeLogger
+import java.lang.ref.WeakReference
 
 /**
  * What one opted-in activity's legacy BACK chain would do right now, for
@@ -83,16 +88,116 @@ class StandardBackHost(private val activity: Activity) : BackHost {
 }
 
 /**
- * `ChattingUI`: the standalone chat activity reached from a notification, a floating window or any
- * other entry that bypasses the home screen. Once the page's own consumers are idle, BACK leaves for
- * the activity/task selected by Android, so the platform can preview the real cross-activity,
- * cross-task or back-to-home destination. The standalone page deliberately does not drive
- * WeChat's in-window SwipeBackLayout because its underlying task may be another app or the launcher.
+ * Never infer the destination from a notification flag or a running LauncherUI. Only a task of
+ * exactly [LauncherUI, ChattingUI] proves that the launcher is immediately below this chat.
+ * Otherwise keep Android's own callback for BOTH the preview and the eventual navigation.
  */
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class ChattingBackHost(private val activity: Activity) : BackHost {
-    @RequiresApi(Build.VERSION_CODES.R)
-    override fun isIdle() = PredictiveBackGestures.isChattingIdle(activity)
+    private enum class Route(val label: String) {
+        CONSUMER("consumer"),
+        HOME_SWIPE("home-swipe"),
+        SYSTEM("system"),
+    }
 
-    @RequiresApi(Build.VERSION_CODES.R)
+    private var home: WeakReference<Activity>? = null
+    private var preview: ChatHomePreview? = null
+    private var route: Route? = null
+
+    // TaskInfo is a binder call. Read on resume/focus and revalidate at capture, never per frame.
+    private fun directHome(): Activity? {
+        if (activity.isInMultiWindowMode || activity.isTaskRoot) return null
+        val launcher = LauncherUI.getInstance() ?: return null
+        val id = activity.taskId
+        if (id < 0 || launcher.taskId != id || launcher.isFinishing || launcher.isDestroyed) return null
+        val manager = activity.getSystemService(ActivityManager::class.java) ?: return null
+        val task =
+            manager.appTasks.firstNotNullOfOrNull { appTask ->
+                appTask.taskInfo?.takeIf { it.taskId == id }
+            } ?: return null
+        if (
+            task.numActivities != 2 || task.baseActivity != launcher.componentName ||
+                task.topActivity != activity.componentName
+        ) return null
+        return launcher
+    }
+
+    private fun verifiedHome(): Activity? =
+        runCatching { directHome()?.takeIf { PredictiveBackGestures.isHomeIdle(it) } }
+            .onFailure { WeLogger.w(TAG, "Cannot confirm home destination: ${it.javaClass.simpleName}") }
+            .getOrNull()
+
+    fun refreshDestination() {
+        home = verifiedHome()?.let { WeakReference(it) }
+        // Nudge a visible, started home only. Never launch, resume or close a page for a preview.
+        home?.get()?.window?.peekDecorView()?.takeIf { it.windowVisibility == View.VISIBLE }
+            ?.postInvalidateOnAnimation()
+    }
+
+    private fun candidate(): SwipeBackLayout? {
+        val launcher = home?.get() ?: return null
+        if (!ChatHomePreview.canDraw(launcher, activity)) return null
+        return PredictiveBackGestures.readyStandaloneSwipe(activity)
+    }
+
+    override fun isIdle(): Boolean {
+        val next =
+            when {
+                !PredictiveBackGestures.isChattingIdle(activity) -> Route.CONSUMER
+                candidate() != null -> Route.HOME_SWIPE
+                else -> Route.SYSTEM
+            }
+        if (route != next) {
+            route = next
+            WeLogger.d(
+                TAG,
+                "standalone route=${next.label} task=${activity.taskId} directHome=${home?.get() != null}",
+            )
+        }
+        return next == Route.SYSTEM
+    }
+
+    override fun readyChatSwipeLayout(): SwipeBackLayout? {
+        if (route != Route.HOME_SWIPE || !PredictiveBackGestures.isChattingIdle(activity)) return null
+        val launcher = home?.get() ?: return null
+        val layout = candidate() ?: return null
+        if (verifiedHome() !== launcher) {
+            home = null
+            return null
+        }
+        preview?.close()
+        preview = ChatHomePreview.open(launcher, activity, layout)
+        if (preview == null) {
+            home = null
+            return null
+        }
+        return layout
+    }
+
+    override fun isChatForeground(): Boolean =
+        !activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus() &&
+            preview?.valid() == true
+
+    fun finishPreview(captured: Boolean) {
+        if (captured) {
+            preview?.settle()
+        } else {
+            if (preview != null) home = null // rejected capture: let Android own the next gesture
+            preview?.close()
+            preview = null
+        }
+    }
+
+    fun reset() {
+        preview?.close()
+        preview = null
+        home = null
+        route = null
+    }
+
     override fun describe() = PredictiveBackGestures.describeChattingState(activity)
+
+    companion object {
+        private const val TAG = "PredictiveBackGestures"
+    }
 }

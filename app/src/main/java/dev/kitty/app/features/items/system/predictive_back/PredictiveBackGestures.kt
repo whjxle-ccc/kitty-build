@@ -3,6 +3,7 @@ package dev.kitty.app.features.items.system.predictive_back
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityThread
+import android.app.Application
 import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
@@ -39,6 +40,7 @@ import dev.kitty.app.features.api.ui.WeLauncherBackApi
 import dev.kitty.app.features.core.FeatureCategoryIds
 import dev.kitty.app.features.core.SwitchFeature
 import dev.kitty.app.features.items.system.predictive_back.PredictiveBackGestures.nonConsumingUics
+import dev.kitty.app.utils.HostInfo
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.android.baseActivity
 import java.util.ArrayDeque
@@ -48,9 +50,9 @@ import java.util.WeakHashMap
  * Predictive back for Kitty's own pages and for WeChat activities.
  * - Module activities (Compose) are opted in and handle predictive back themselves.
  * - WeChat activities (see [PredictiveBackController] and [BackHost]):
-  *     - LauncherUI and `BaseConversationUI` host a chat in-window; those chats follow the gesture
-  *       with WeChat's own swipe. A standalone `ChattingUI` keeps predictive back enabled but lets
-  *       Android preview the actual task-stack destination.
+ *     - LauncherUI and `BaseConversationUI` host a chat in-window; those chats follow the gesture
+ *       with WeChat's own swipe. Standalone chats use Android's destination unless we can verify
+ *       and draw the actual home activity directly below them.
  *     - Other WeChat activities without back handling of their own (or only the verified
  *       [leavingBackHandlers]) get the platform's cross-activity animation. Activities that handle
  *       back themselves are not opted in.
@@ -626,10 +628,10 @@ object PredictiveBackGestures : SwitchFeature() {
         if (!fragment.isSupportNavigationSwipeBack) return null
         val layout = fragment.swipeBackLayout
         if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
-        if (layout.targetContentView.left != 0) return null
-        if (activity.window.decorView.rootWindowInsets!!.isVisible(WindowInsets.Type.ime()))
+        if (layout.targetContentView?.left != 0) return null
+        if (activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false)
             return null
-        val root = fragment.view as ViewGroup
+        val root = fragment.view as? ViewGroup ?: return null
         val footer = root.findFirst { it is ChatFooter } as ChatFooter?
         if (footer != null) {
             if (footer.panelType != 0 || fieldFooterVoiceInput.field.getBoolean(footer)) return null
@@ -703,12 +705,15 @@ object PredictiveBackGestures : SwitchFeature() {
             "standard=${areStandardConsumersIdle(activity)} " +
             "ime=${isChattingImeVisible(activity)} chat=${isChattingConsumed(activity)}"
 
-    /**
-     * True while the page is in a freeform or split window: an edge swipe there belongs to the host,
-     * so predictive back never sees it and taking over would only cost a callback registration. The
-     * page is handled normally again as soon as it is back to full screen — a driven swipe needs no
-     * snapshot, so there is nothing to wait for after a window-mode change.
-     */
+    /** Do not force the host's disabled swipe engine on during entry or after a pop-out. */
+    fun readyStandaloneSwipe(activity: Activity): SwipeBackLayout? {
+        val layout = activitySwipeLayout(activity) ?: return null
+        if (!layout.isAttachedToWindow || !layout.isShown || !layout.isLaidOut) return null
+        if (!fieldSwipeBackGestureEnabled.field.getBoolean(layout)) return null
+        val content = layout.targetContentView ?: return null
+        return layout.takeIf { content.left == 0 && content.width > 0 && content.isShown }
+    }
+
     private fun isChattingMultiWindow(activity: Activity): Boolean = activity.isInMultiWindowMode
 
     /** Null insets (before the first traversal) count as showing, so the page stays legacy. */
@@ -760,7 +765,7 @@ object PredictiveBackGestures : SwitchFeature() {
 
     private fun isActivitySwipeSettling(activity: Activity): Boolean {
         val layout = activitySwipeLayout(activity) ?: return false
-        return layout.targetContentView.left != 0
+        return (layout.targetContentView?.left ?: 0) != 0
     }
 
     private fun isVasMode(activity: Activity): Boolean =
@@ -888,8 +893,26 @@ object PredictiveBackGestures : SwitchFeature() {
 
     // --- Hooks ---
 
+    @SuppressLint("NewApi")
+    private val lifecycle = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) {
+            controllers[activity]?.onResume()
+        }
+
+        override fun onActivityPaused(activity: Activity) {
+            controllers[activity]?.onPause()
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
     @SuppressLint("NewApi") // declaredErrors keeps this feature off below API 34.
     override fun onEnable() {
+        HostInfo.application.registerActivityLifecycleCallbacks(lifecycle)
         ActivityInfo::class.reflekt().firstConstructor().hookAfter {
             val info = thisObject as ActivityInfo
             if (isModuleActivity(info)) PredictiveBackFlags.enable(info)
@@ -942,7 +965,12 @@ object PredictiveBackGestures : SwitchFeature() {
 
         Activity::class.reflekt()
             .firstMethod { name = "performDestroy" }
-            .hookBefore { controllers.remove(thisObject as Activity)?.detach() }
+            .hookBefore {
+                val activity = thisObject as Activity
+                controllers.remove(activity)?.detach()
+                multiTaskUics.remove(activity)
+                chatbotUics.remove(activity)
+            }
 
         MULTITASK_UIC.toClass()
             .reflekt()
@@ -984,7 +1012,6 @@ object PredictiveBackGestures : SwitchFeature() {
             if (ChatSwipeDriver.injecting) return@hookAfter
             val event = args[0] as MotionEvent
             if (event.actionMasked != MotionEvent.ACTION_DOWN) return@hookAfter
-            ChatSwipeDriver.noteRealTouch()
             val layout = thisObject as SwipeBackLayout
             if (!isOptedIn(layout.context)) return@hookAfter
             // An edge touch inside the system gesture inset belongs to the system back gesture.
@@ -992,7 +1019,9 @@ object PredictiveBackGestures : SwitchFeature() {
             // (in-window chats and activity-level swipe-back alike) would race it; 3-button nav
             // has no inset, so WeChat's swipe keeps working there.
             val insetLeft =
-                layout.rootWindowInsets!!.getInsets(WindowInsets.Type.systemGestures()).left
+                layout.rootWindowInsets?.getInsets(WindowInsets.Type.systemGestures())?.left
+                    ?: return@hookAfter
+            if (insetLeft == 0) return@hookAfter
             val location = IntArray(2)
             layout.getLocationInWindow(location)
             if (location[0] + event.x < insetLeft) layout.setOnceDisEnableGesture(true)
@@ -1018,8 +1047,11 @@ object PredictiveBackGestures : SwitchFeature() {
 
     @SuppressLint("NewApi") // declaredErrors keeps this feature off below API 34.
     override fun onDisable() {
-        controllers.values.forEach { it.detach() }
+        HostInfo.application.unregisterActivityLifecycleCallbacks(lifecycle)
+        controllers.values.toList().forEach { it.detach() }
         controllers.clear()
+        multiTaskUics.clear()
+        chatbotUics.clear()
         DialogBackBridge.clear()
     }
 
