@@ -1642,13 +1642,27 @@ object WeMessageApi : ApiFeature() {
         )
     }
 
-    /** 发送图片消息 */
-    fun sendImage(toUser: String, imgPath: String): Boolean {
+    fun sendImage(toUser: String, imgPath: String): Boolean = sendImage(toUser, imgPath, "", "")
+
+    /** Explicit source fields belong to this file task only. Success is submission, not delivery. */
+    fun sendImage(
+        toUser: String,
+        imgPath: String,
+        sourceAppId: String,
+        sourceAppName: String,
+    ): Boolean {
         return try {
             val serviceObj = WeServiceApi.getServiceByClass(imageServiceApiClass)
 
             val paramsObj = crossParamsClass.createInstance()
             paramsObj.reflekt().firstField { type = int }.set(4)
+            if (sourceAppId.isNotBlank() || sourceAppName.isNotBlank()) {
+                if (sourceAppId.isBlank() && !methodAppInfoSetAppName.isFound) {
+                    WeLogger.w(TAG, "image source: host cannot set a name-only source")
+                    return false
+                }
+                setImageSource(paramsObj, sourceAppId, sourceAppName)
+            }
 
             val taskObj =
                 classImageTask.clazz.createInstance(
@@ -1660,14 +1674,30 @@ object WeMessageApi : ApiFeature() {
                 )
             taskObj.reflekt().lastField { type = String::class }.set("media_generate_send_img")
 
-            sendImageMethod.invoke(serviceObj, taskObj)
-
+            if (sendImageMethod.invoke(serviceObj, taskObj) == null) {
+                WeLogger.w(TAG, "image send returned no task flow")
+                return false
+            }
             WeLogger.i(TAG, "image send task submitted")
             true
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to send image message", e)
             false
         }
+    }
+
+    private fun setImageSource(crossParams: Any, id: String, name: String) {
+        val appInfoClass = methodAppInfoSetAppId.method.declaringClass
+        val appInfo = appInfoClass.createInstance()
+        if (id.isNotBlank()) methodAppInfoSetAppId.method.invoke(appInfo, id)
+        if (name.isNotBlank()) {
+            if (methodAppInfoSetAppName.isFound) {
+                methodAppInfoSetAppName.method.invoke(appInfo, name)
+            } else {
+                WeLogger.w(TAG, "image appinfo: host upload params has no appname setter")
+            }
+        }
+        crossParams.reflekt().firstField { type = appInfoClass }.set(appInfo)
     }
 
     fun sendImageByMd5(toUser: String, md5: String, appMsgAppId: String? = null) {
@@ -1685,6 +1715,10 @@ object WeMessageApi : ApiFeature() {
                 }
                 .orEmpty()
 
+        sendImageByMd5(toUser, md5, sourceAppId, sourceAppName)
+    }
+
+    fun sendImageByMd5(toUser: String, md5: String, sourceAppId: String?, sourceAppName: String) {
         if (methodImgUploadFeatureServiceNewPathProbe.isFound) {
             val sendImageMethod = methodImgUploadFeatureServiceSendImage.method
             val paramsClass = sendImageMethod.parameterTypes[0]
@@ -1693,26 +1727,7 @@ object WeMessageApi : ApiFeature() {
             val crossParams = crossParamsClass.createInstance()
 
             if (sourceAppId != null || sourceAppName.isNotBlank()) {
-                val appInfoClass = methodAppInfoSetAppId.method.declaringClass
-                val appInfo = appInfoClass.createInstance()
-                if (sourceAppId != null) methodAppInfoSetAppId.method.invoke(appInfo, sourceAppId)
-                if (sourceAppName.isNotBlank()) {
-                    if (methodAppInfoSetAppName.isFound) {
-                        methodAppInfoSetAppName.method.invoke(appInfo, sourceAppName)
-                    } else {
-                        WeLogger.w(
-                            TAG,
-                            "image appinfo: host upload params has no appname setter; " +
-                                "custom label is unavailable on this path",
-                        )
-                    }
-                }
-                crossParams
-                    .reflekt()
-                    .firstField {
-                        type = appInfoClass
-                    }
-                    .set(appInfo)
+                setImageSource(crossParams, sourceAppId.orEmpty(), sourceAppName)
             }
 
             val params = paramsClass.createInstance(md5, 1, WeApi.selfWxId, toUser, crossParams)

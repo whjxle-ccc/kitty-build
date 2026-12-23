@@ -27,10 +27,12 @@ import dev.kitty.app.data.KvStore.prefOption
 import dev.kitty.app.dex.asMethod
 import dev.kitty.app.dex.withDexSql
 import dev.kitty.app.features.api.core.AppMsgSourceOverride
+import dev.kitty.app.features.api.core.WeApi
 import dev.kitty.app.features.api.core.WeAppMsgApi
 import dev.kitty.app.features.api.core.WeMessageApi
 import dev.kitty.app.features.api.core.WeServiceApi
 import dev.kitty.app.features.api.core.models.MessageInfo
+import dev.kitty.app.features.api.core.models.MessageType
 import dev.kitty.app.features.api.core.models.SourceAppPresets
 import dev.kitty.app.features.api.ui.WeChatMessageContextMenuApi
 import dev.kitty.app.features.core.ClickableFeature
@@ -50,6 +52,7 @@ import dev.kitty.app.utils.reflection.BString
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.serialization.XmlUtils.extractXmlTag
 import dev.kitty.app.utils.android.showToastSuspend
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,6 +98,7 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     private var probeMethods by prefOption("chat_custom_source_probe", false)
 
     private var hostHooked = false
+    private val preparingImages = ConcurrentHashMap.newKeySet<Pair<String, Long>>()
 
     override fun onEnable() {
         pushOverride()
@@ -729,18 +733,15 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                 imageVector = MaterialSymbols.Outlined.Extension,
                 isSupported = ::isSupported,
                 onClick = { view, _, msgInfo ->
-                    val context = view.context
+                    val context = view.context.applicationContext
 
                     CoroutineScope(Dispatchers.IO).launch {
-                        val sent =
+                        val feedback =
                             runCatching { resend(msgInfo) }
                                 .onFailure { WeLogger.e(TAG, "custom source resend failed", it) }
-                                .getOrDefault(false)
-                        if (!sent) {
-                            showToastSuspend(
-                                context,
-                                context.localizedString(R.string.chat_repeat_failed),
-                            )
+                                .getOrDefault(R.string.chat_send_failed)
+                        if (feedback != null) {
+                            showToastSuspend(context, context.localizedString(feedback))
                         }
                     }
                 },
@@ -750,20 +751,73 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
     /** Stickers arrive as `<emoji>` rows; images as `<img>`; other shares as `<appmsg>`. */
     private fun isSupported(msgInfo: MessageInfo): Boolean {
         val content = msgInfo.actualContent
-        return content.contains("<appmsg") ||
+        return msgInfo.type == MessageType.IMAGE ||
+            content.contains("<appmsg") ||
             content.contains("<img") ||
             msgInfo.stickerMd5 != null ||
             AppMsgSourceOverride.stickerMd5(content) != null
     }
 
-    private fun resend(msgInfo: MessageInfo): Boolean {
+    /** Returns an optional feedback resource, not a delivery receipt. */
+    private suspend fun resend(msgInfo: MessageInfo): Int? {
         if (appId.isBlank() && appName.isBlank()) {
             WeLogger.w(TAG, "resend skipped: the source app pair is empty")
-            return false
+            return R.string.chat_send_failed
         }
 
         val content = msgInfo.actualContent
         val target = msgInfo.talker
+        // An image's thumbnail path also looks like a sticker MD5 to MessageInfo. Route it first.
+        if (
+            msgInfo.type == MessageType.IMAGE ||
+                (content.contains("<img") && !content.contains("<appmsg"))
+        ) {
+            return resendImage(msgInfo, appId, appName)
+        }
+        return if (resendOther(msgInfo, content, target)) null else R.string.chat_repeat_failed
+    }
+
+    private suspend fun resendImage(msgInfo: MessageInfo, id: String, name: String): Int? {
+        val target = msgInfo.talker
+        if (target.isBlank()) return R.string.chat_send_failed
+        // Older hosts only support source XML on the legacy scene. Never retry after submission.
+        if (WeMessageApi.imageUploadSceneTarget.isFound) {
+            val md5 = WeServiceApi.getImageMd5FromMsgInfo(msgInfo)
+            if (md5.isBlank()) return R.string.chat_send_failed
+            WeLogger.i(TAG, "image resend: using legacy upload scene")
+            WeMessageApi.sendImageByMd5(target, md5, id.ifBlank { null }, name)
+            return null
+        }
+        val serverId = msgInfo.serverId
+        if (serverId == 0L) {
+            WeLogger.w(TAG, "image resend: missing server ID")
+            return R.string.chat_send_failed
+        }
+        val key = target to serverId
+        if (!preparingImages.add(key)) return R.string.moments_repost_preparing_images
+        try {
+            val account = WeApi.selfWxId
+            WeLogger.i(TAG, "image resend: preparing source file")
+            showToastSuspend(localizedString(R.string.moments_repost_preparing_images))
+            val path = WeMessageApi.cacheImage(serverId)
+            if (path == null) {
+                WeLogger.w(TAG, "image resend: source file unavailable")
+                return R.string.moments_repost_image_download_failed
+            }
+            // The download can take up to two minutes. Never silently send with a different source.
+            if (!isActive || account != WeApi.selfWxId || id != appId || name != appName) {
+                WeLogger.w(TAG, "image resend: account or source changed while preparing")
+                return R.string.chat_send_failed
+            }
+            val submitted = WeMessageApi.sendImage(target, path, id, name)
+            WeLogger.i(TAG, "image resend: file task submitted=$submitted")
+            return if (submitted) null else R.string.chat_send_failed
+        } finally {
+            preparingImages.remove(key)
+        }
+    }
+
+    private fun resendOther(msgInfo: MessageInfo, content: String, target: String): Boolean {
         val stickerMd5 =
             if (content.contains("<appmsg")) {
                 val appMsgType = extractXmlTag(content, "type").trim()
@@ -794,12 +848,6 @@ object CustomAppMsgSource : ClickableFeature(), WeChatMessageContextMenuApi.IMen
                     target,
                     AppMsgSourceOverride.rewrite(content, appId, appName),
                 )
-
-            content.contains("<img") -> {
-                val md5 = WeServiceApi.getImageMd5FromMsgInfo(msgInfo)
-                WeMessageApi.sendImageByMd5(target, md5, appId.ifBlank { null })
-                true
-            }
 
             else -> {
                 val md5 = msgInfo.stickerMd5
