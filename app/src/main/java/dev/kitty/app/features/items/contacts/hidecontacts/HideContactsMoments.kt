@@ -154,7 +154,7 @@ private fun HideContacts.installMomentsInlineEntryHook() {
     }
 
     methodSnsInfoToSnsStruct.hookBefore {
-        // isEntryHidden() below already re-checks isHiddenNow() per-entry (so #show / triple-tap
+        // isEntryHidden() below already re-checks isHiddenNow() per-entry (so #show / long press
         // keep working); this is purely a fast path to skip all reflection when nothing is hidden.
         if (isTemporarilyShown || hiddenContacts.isEmpty()) return@hookBefore
 

@@ -9,6 +9,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.view.View
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +28,6 @@ import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
 import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.chatting.ChattingUI
 import dev.ujhhgtg.reflekt.reflekt
-import dev.ujhhgtg.reflekt.utils.isSubclassOf
 import dev.kitty.app.R
 import dev.kitty.app.data.KvStore
 import dev.kitty.app.data.KvStore.prefOption
@@ -57,16 +57,15 @@ import dev.kitty.app.ui.content.contacts.ContactsSelector
 import dev.kitty.app.ui.content.m3.BaseWidget
 import dev.kitty.app.ui.content.m3.SegmentedColumn
 import dev.kitty.app.ui.content.m3.SwitchWidget
+import dev.kitty.app.ui.utils.allViews
 import dev.kitty.app.ui.utils.showComposeDialog
 import dev.kitty.app.utils.HostInfo
 import dev.kitty.app.utils.WeLogger
 import dev.kitty.app.utils.android.getSystemService
 import dev.kitty.app.utils.android.showToast
-import dev.kitty.app.utils.now
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import kotlin.math.sqrt
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
 
 object HideContacts :
     ClickableFeature(), WeChatInputBarApi.IInputBarListener, WeDatabaseListenerApi.IQueryListener {
@@ -214,33 +213,8 @@ object HideContacts :
         // Drop 拍一拍 messages sent by a hidden contact before they become a row.
         hookPatMessage()
 
-        WeMainActivityBeautifyApi.methodDoOnCreate.hookAfter {
-            val context =
-                thisObject!!
-                    .reflekt()
-                    .firstField { type { it isSubclassOf Activity::class } }
-                    .get()!!
-                    as Activity
-
-            registerScreenOffReceiver()
-
-            // Triple-click on the main-screen title to toggle temporary show/hide.
-            val titleView =
-                context.window?.decorView?.findViewById<TextView>(android.R.id.text1)
-                    ?: return@hookAfter
-            var clickCount = 0
-            var lastClickTime = Instant.DISTANT_PAST
-            titleView.setOnClickListener {
-                if (!tripleClickTitle) return@setOnClickListener
-                val now = now()
-                if (now - lastClickTime > TRIPLE_TAP_WINDOW) clickCount = 1 else clickCount++
-                lastClickTime = now
-                if (clickCount >= 3) {
-                    clickCount = 0
-                    toggleTemporarilyShown(context)
-                }
-            }
-        }
+        registerScreenOffReceiver()
+        updateTitleGesture()
 
         // --- shake to leave ---
 
@@ -328,6 +302,7 @@ object HideContacts :
     }
 
     override fun onDisable() {
+        updateTitleGesture()
         uninstallSchedules()
         unregisterScreenOffReceiver()
         ShakeDetector.stop()
@@ -339,10 +314,75 @@ object HideContacts :
         WeConversationApi.reloadConversations()
     }
 
-    /**
-     * Toggles the temporary-show state. Mirrors the `#show` / `#hide` input-bar commands for use by
-     * gesture-based triggers (e.g. triple-clicking the main-screen title).
-     */
+    private val longPressTargets = WeakHashMap<View, Unit>()
+
+    private val homeListener =
+        object : WeMainActivityBeautifyApi.Listener {
+            override fun onTabsCreated(home: WeMainActivityBeautifyApi.Home) =
+                bindTitleGesture(home.activity)
+
+            override fun onResume(activity: Activity) = bindTitleGesture(activity)
+
+            override fun onChatTransition(activity: Activity) = bindTitleGesture(activity)
+
+            override fun onPageSelected(home: WeMainActivityBeautifyApi.Home, tab: Int) =
+                bindTitleGesture(home.activity)
+        }
+
+    private fun updateTitleGesture() {
+        if (isActive && longPressTitle) {
+            // Replay an existing home when enabled from settings after MainTabUI was created.
+            WeMainActivityBeautifyApi.addListener(this, homeListener)
+        } else {
+            WeMainActivityBeautifyApi.removeListener(this)
+            for (view in longPressTargets.keys) {
+                view.setOnLongClickListener(null)
+                view.isLongClickable = false
+            }
+            longPressTargets.clear()
+        }
+    }
+
+    private fun bindTitleGesture(activity: Activity) {
+        if (activity !is LauncherUI) return
+        val decor = activity.window.decorView
+        decor.post {
+            if (!isActive || !longPressTitle || activity.isDestroyed || activity.currentFragmet != null)
+                return@post
+
+            // Both IDs also occur in list rows. Only accept titles inside the host's Toolbar.
+            for (title in decor.allViews) {
+                if (title !is TextView || title.id != android.R.id.text1 && title.id != android.R.id.title)
+                    continue
+                val path = generateSequence<View>(title) { it.parent as? View }
+                val toolbar =
+                    path.firstOrNull { view ->
+                        generateSequence<Class<*>>(view.javaClass) { it.superclass }
+                            .any { it.name == "androidx.appcompat.widget.Toolbar" }
+                    } ?: continue
+                if (!toolbar.isShown) continue
+
+                // Clickable children receive touches before the bar. Leave menu buttons and the
+                // host's normal click listeners alone; non-clickable children bubble up to the bar.
+                for (view in path) {
+                    if ((view === toolbar || view.isClickable) && !view.isLongClickable) {
+                        view.setOnLongClickListener {
+                            if (!isActive || !longPressTitle || activity.currentFragmet != null)
+                                return@setOnLongClickListener false
+                            toggleTemporarilyShown(activity)
+                            true
+                        }
+                        longPressTargets[view] = Unit
+                        WeLogger.d(TAG, "bound home title long press: ${view.javaClass.simpleName}")
+                    }
+                    if (view === toolbar) break
+                }
+                return@post
+            }
+        }
+    }
+
+    /** Mirrors the `#show` / `#hide` input-bar commands for a long press on the home title bar. */
     fun toggleTemporarilyShown(context: Context) {
         if (temporarilyShown) {
             temporarilyShown = false
@@ -424,7 +464,7 @@ object HideContacts :
 
     /**
      * The predicate every hook should use: a contact counts as hidden only while the temporary-show
-     * escape hatch (`#show` / triple-tap title) is off.
+     * escape hatch (`#show` / long-press title bar) is off.
      */
     fun isHiddenNow(wxId: String): Boolean = !temporarilyShown && wxId in hiddenContacts
 
@@ -436,12 +476,8 @@ object HideContacts :
         get() = autoRejectVoip
 
     private var autoRejectVoip by prefOption("hide_auto_reject", false)
-    private var tripleClickTitle by prefOption("hide_triple_click_title", false)
-
-    // Three taps within this window on the main-screen title register as a triple-click.
-    // Matches WeChat's own double-tap detection threshold (f8/r8 tab listener, 300 ms),
-    // with a slightly wider window so the gesture stays comfortable.
-    private val TRIPLE_TAP_WINDOW = 500L.milliseconds
+    // Keep the old preference key so upgrades preserve the user's opt-in.
+    private var longPressTitle by prefOption("hide_triple_click_title", false)
 
     // Hooks the ConversationStorage notify dispatcher to cancel per-row update events (type 3)
     // for hidden contacts before they reach list adapters. WeChat fires b(3, storage, talker)
@@ -552,7 +588,7 @@ object HideContacts :
                 title = { Text(stringResource(R.string.feature_hide_contacts_name)) },
                 text = {
                     var autoRejectVoipInput by remember { mutableStateOf(autoRejectVoip) }
-                    var tripleClickTitleInput by remember { mutableStateOf(tripleClickTitle) }
+                    var longPressTitleInput by remember { mutableStateOf(longPressTitle) }
 
                     SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
                         item {
@@ -625,13 +661,14 @@ object HideContacts :
                         item {
                             SwitchWidget(
                                 iconPlaceholder = false,
-                                title = stringResource(R.string.contacts_hide_triple_click),
+                                title = stringResource(R.string.contacts_hide_long_press),
                                 description =
-                                    stringResource(R.string.contacts_hide_triple_click_description),
-                                checked = tripleClickTitleInput,
+                                    stringResource(R.string.contacts_hide_long_press_description),
+                                checked = longPressTitleInput,
                                 onCheckedChange = {
-                                    tripleClickTitleInput = it
-                                    tripleClickTitle = it
+                                    longPressTitleInput = it
+                                    longPressTitle = it
+                                    updateTitleGesture()
                                 },
                             )
                         }

@@ -2596,8 +2596,8 @@
     <string name="contacts_hide_auto_reject_description">關閉時僅隱藏來電，對方會一直響到超時；開啓後立即向對方發送拒接</string>
     <string name="contacts_hide_schedule">定時顯示/隱藏</string>
     <string name="contacts_hide_schedule_description">到點自動臨時顯示或恢復隱藏，不會改動隱藏列表</string>
-    <string name="contacts_hide_triple_click">三擊標題切換顯隱</string>
-    <string name="contacts_hide_triple_click_description">連續三擊主頁頂部標題欄，可臨時顯示或恢復隱藏聯繫人</string>
+    <string name="contacts_hide_long_press">長按標題列切換顯隱</string>
+    <string name="contacts_hide_long_press_description">長按微信首頁頂部標題列，暫時顯示隱藏的聯絡人；再次長按恢復隱藏</string>
     <string name="contacts_schedule_monday">週一</string>
     <string name="contacts_schedule_tuesday">週二</string>
     <string name="contacts_schedule_wednesday">週三</string>

@@ -95,7 +95,7 @@ fun HideContacts.uninstallSchedules() = HideContactsSchedule.uninstall()
  * ## Relationship to the manual toggle
  *
  * A schedule only ever *writes* `temporarilyShown` at its fire instant. It does not lock it:
- * `#show`, `#hide` and the triple-tap gesture stay live and their result survives until the next
+ * `#show`, `#hide` and the long-press gesture stay live and their result survives until the next
  * fire time or the next manual change. The catch-up runs once per process, at attach time.
  *
  * ## Accepted limitation: time-zone and clock changes

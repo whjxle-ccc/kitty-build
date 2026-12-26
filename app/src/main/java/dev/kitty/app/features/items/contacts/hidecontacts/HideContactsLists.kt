@@ -34,7 +34,7 @@ private const val TAG = "HideContacts.Lists"
  *
  * Filtering is done by **substituting a filtered copy**, never by mutating the collection WeChat
  * handed us, unless that collection is provably a per-call/per-response object with no other
- * consumer. 隐藏 here is a display-time decision that `#show`, the triple-tap gesture and the 定时显示
+ * consumer. 隐藏 here is a display-time decision that `#show`, a title-bar long press and the 定时显示
  * scheduler must be able to undo instantly; a destructive `removeAll` on a list the host retains
  * would make "temporarily show" unable to bring the rows back until WeChat repopulates it.
  */
@@ -65,7 +65,7 @@ fun HideContacts.installListHooks() {
  * (`plugin/mvvmlist/MvvmList.java:373` on 8.0.76, `:373` on 8.0.74, `:361` on 8.0.69), i.e.
  * `args[0]` *is* the list's persistent snapshot field, not a per-call copy. An earlier version of
  * this hook called `removeAll` on it, which deleted the rows out of WeChat's own backing store:
- * `#show`, the triple-tap gesture and a scheduled SHOW could not bring the 通讯录 rows back, and
+ * `#show`, a title-bar long press and a scheduled SHOW could not bring the 通讯录 rows back, and
  * neither could un-hiding a contact, until WeChat repopulated the list from its data source.
  *
  * A `hookAfter` on the return value would not do either: it would drop the adapter rows but leave

@@ -2569,8 +2569,8 @@
     <string name="contacts_hide_auto_reject_description">When off, incoming calls are hidden but ring for the caller until timeout; when on, rejection is sent immediately</string>
     <string name="contacts_hide_schedule">Scheduled show/hide</string>
     <string name="contacts_hide_schedule_description">Temporarily show or hide contacts on schedule without changing the hidden list</string>
-    <string name="contacts_hide_triple_click">Triple-tap title to toggle</string>
-    <string name="contacts_hide_triple_click_description">Triple-tap the title bar at the top of the home screen to temporarily show or hide contacts</string>
+    <string name="contacts_hide_long_press">Long-press the title bar to toggle visibility</string>
+    <string name="contacts_hide_long_press_description">Long-press the home screen title bar to temporarily show hidden contacts. Long-press again to hide them.</string>
     <string name="contacts_schedule_monday">Mon</string>
     <string name="contacts_schedule_tuesday">Tue</string>
     <string name="contacts_schedule_wednesday">Wed</string>

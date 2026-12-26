@@ -42,8 +42,8 @@ import dev.kitty.app.utils.WeLogger
  *
  * ## Known inconsistency: `temporarilyShown` is main-process only
  *
- * [HideContacts]'s temporary-show escape hatch (`#show` in the input bar, or the triple-tap on the
- * main-screen title) is a plain in-memory flag in the main process; it is deliberately **not**
+ * [HideContacts]'s temporary-show escape hatch (`#show` in the input bar, or a long press on the
+ * home title bar) is a plain in-memory flag in the main process; it is deliberately **not**
  * persisted. `:push` cannot see it, and duplicating it into MMKV would mean persisting a state that
  * is supposed to die with the process. The accepted consequence: while temporary-show is active a
  * hidden contact's chats and contact rows reappear, but their **notifications stay suppressed**.
